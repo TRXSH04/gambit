@@ -169,8 +169,8 @@ class ProceduralSoundEngine {
         // Warm low-pass after overdrive: kills shrill squeaks/aliasing while keeping thick boom
         const chaosLPF = ctx.createBiquadFilter();
         chaosLPF.type = "lowpass";
-        chaosLPF.frequency.setValueAtTime(1950, now);
-        chaosLPF.Q.setValueAtTime(0.7, now);
+        chaosLPF.frequency.setValueAtTime(1350, now);
+        chaosLPF.Q.setValueAtTime(0.6, now);
 
         // Parallel Procedural Stereo Arena Reverb
         const reverbSend = ctx.createGain();
@@ -184,11 +184,11 @@ class ProceduralSoundEngine {
 
         const reverbHPF = ctx.createBiquadFilter();
         reverbHPF.type = "highpass";
-        reverbHPF.frequency.setValueAtTime(48, now);
+        reverbHPF.frequency.setValueAtTime(45, now);
 
         const reverbLPF = ctx.createBiquadFilter();
         reverbLPF.type = "lowpass";
-        reverbLPF.frequency.setValueAtTime(1850, now);
+        reverbLPF.frequency.setValueAtTime(1200, now);
 
         // Wire Chaos DSP chain
         chaosInput.connect(subShelf);
@@ -826,11 +826,11 @@ class ProceduralSoundEngine {
       }
 
       case "dropkick_impact": {
-        this.osc("sine", 190, 26, t, 0.48, 1.05 * g, { attack: 0.001, reverbBoost: 0.35 });
-        this.osc("sawtooth", 240, 40, t, 0.22, 0.62 * g, { attack: 0.001, pan: -0.35 });
-        this.osc("sawtooth", 255, 38, t, 0.22, 0.62 * g, { attack: 0.001, pan: 0.35 });
-        this.noise("white", t, 0.24, 0.88 * g, "lowpass", 4200, 220, 1.0, { attack: 0.001, reverbBoost: 0.3 });
-        this.noise("brown", t, 0.42, 0.82 * g, "lowpass", 900, 90, 0.8, { attack: 0.002 });
+        this.osc("sine", 145, 24, t, 0.56, 1.2 * g, { attack: 0.001, reverbBoost: 0.45 });
+        this.osc("sawtooth", 140, 32, t, 0.28, 0.72 * g, { attack: 0.001, pan: -0.35 });
+        this.osc("sawtooth", 148, 30, t, 0.28, 0.72 * g, { attack: 0.001, pan: 0.35 });
+        this.noise("pink", t, 0.28, 0.85 * g, "lowpass", 1400, 140, 0.9, { attack: 0.001, reverbBoost: 0.35 });
+        this.noise("brown", t, 0.55, 0.95 * g, "lowpass", 620, 65, 0.8, { attack: 0.002 });
         break;
       }
 
@@ -1079,16 +1079,16 @@ class ProceduralSoundEngine {
       }
 
       case "shatter": {
-        // Explosive crystalline marble/glass shatter across full stereo width
-        this.osc("sine", 145, 36, t, 0.26, 0.76 * g, { attack: 0.001 });
-        this.noise("white", t, 0.42, 0.92 * g, "highpass", 3000, 820, 1.1, { attack: 0.001, pan: -0.45, reverbBoost: 0.45 });
-        this.noise("white", t + 0.015, 0.38, 0.82 * g, "highpass", 3400, 960, 1.2, { attack: 0.001, pan: 0.45, reverbBoost: 0.45 });
-        const shards = [2180, 2860, 3540, 4280, 5120, 3240, 4680];
+        // Heavy stone/marble crumble boom (zero high-pitch squeak!)
+        this.osc("sine", 125, 24, t, 0.42, 1.05 * g, { attack: 0.001, reverbBoost: 0.45 });
+        this.noise("brown", t, 0.52, 0.95 * g, "lowpass", 820, 95, 0.9, { attack: 0.001, pan: -0.4, reverbBoost: 0.45 });
+        this.noise("pink", t + 0.015, 0.42, 0.72 * g, "lowpass", 1100, 160, 0.9, { attack: 0.001, pan: 0.4, reverbBoost: 0.4 });
+        const shards = [280, 390, 510, 640, 440, 720, 330];
         shards.forEach((f, i) => {
-          this.osc("triangle", f, f * 0.74, t + i * 0.018, 0.18, 0.36 * g, {
+          this.osc("triangle", f, f * 0.55, t + i * 0.022, 0.16, 0.32 * g, {
             attack: 0.001,
-            pan: (i % 2 === 0 ? -0.7 : 0.7),
-            reverbBoost: 0.4,
+            pan: (i % 2 === 0 ? -0.65 : 0.65),
+            reverbBoost: 0.35,
           });
         });
         break;

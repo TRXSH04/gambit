@@ -36,6 +36,7 @@ import {
   type CutsceneMoodTarget,
   type HiddenCutsceneSquares,
 } from "./CutsceneDirector";
+import { preloadKillPacks } from "./kills/registry";
 import { getPieceGeometry, warmPieceGeometries } from "./pieceGeometries";
 import {
   createBoardMicroGrainTexture,
@@ -45,6 +46,11 @@ import { VfxPoolManager } from "./vfxPool";
 
 export type { CameraMode };
 export type QualityPreset = "auto" | "high" | "eco";
+
+export interface PremoveSpec {
+  from: Square;
+  to: Square;
+}
 
 export interface ChessSceneProps {
   fen: string;
@@ -58,13 +64,162 @@ export interface ChessSceneProps {
   legalTargets: Square[];
   lastMove: { from: Square; to: Square } | null;
   checkSquare: Square | null;
+  premove?: PremoveSpec | null;
+  canPremove?: boolean;
+  myColor?: PieceColor | null;
   activeCutscene: CutsceneRequest | null;
   skipCutsceneNonce: number;
   paused?: boolean;
   onSquareClick: (square: Square) => void;
+  onCancelPremove?: () => void;
   onCutsceneComplete: (cutsceneId: string) => void;
   onHudCue: (cue: HudCueEvent) => void;
   onPlaySfx: (cue: string, gain?: number) => void;
+}
+
+const ARROW_COLOR_DEFAULT = "#f59e0b";
+const ARROW_COLOR_SHIFT = "#22c55e";
+const ARROW_COLOR_CTRL = "#ef4444";
+const ARROW_COLOR_ALT = "#38bdf8";
+const ANNOTATION_COLORS = [
+  ARROW_COLOR_DEFAULT,
+  ARROW_COLOR_SHIFT,
+  ARROW_COLOR_CTRL,
+  ARROW_COLOR_ALT,
+] as const;
+
+interface DrawnArrow3D {
+  from: Square;
+  to: Square;
+  color: string;
+}
+
+function getAnnotationColor3D(e: {
+  shiftKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+}): string {
+  if (e.ctrlKey || e.metaKey) return ARROW_COLOR_CTRL;
+  if (e.shiftKey) return ARROW_COLOR_SHIFT;
+  if (e.altKey) return ARROW_COLOR_ALT;
+  return ARROW_COLOR_DEFAULT;
+}
+
+/**
+ * Creates a crisp, single-polygon flat 3D arrow ShapeGeometry lying on XZ (y = 0).
+ * Knight jumps render as Chess.com-style 90-degree L-shaped bent arrows (2-square leg first,
+ * then 1-square turn into arrowhead); all other pairs render as straight arrows.
+ * Caller owns disposal of the returned geometry!
+ */
+function createArrow3DGeometry(from: Square, to: Square): THREE.ShapeGeometry {
+  const fromPos = squareToWorld(from);
+  const toPos = squareToWorld(to);
+
+  const ax = fromPos.x;
+  const az = fromPos.z;
+  const bx = toPos.x;
+  const bz = toPos.z;
+
+  const dFile = to.charCodeAt(0) - from.charCodeAt(0);
+  const dRank = to.charCodeAt(1) - from.charCodeAt(1);
+  const absFile = Math.abs(dFile);
+  const absRank = Math.abs(dRank);
+
+  const startOffset = 0.28;
+  const tipOffset = 0.12;
+  const headLength = 0.34;
+  const halfShaft = 0.105;
+  const halfHead = 0.245;
+
+  const shape = new THREE.Shape();
+  // Map world (x, z) -> 2D shape (x, -z) so rotateX(-PI/2) places vertices exactly at (x, 0, z)
+  const moveToWorld = (x: number, z: number) => shape.moveTo(x, -z);
+  const lineToWorld = (x: number, z: number) => shape.lineTo(x, -z);
+
+  if ((absFile === 2 && absRank === 1) || (absFile === 1 && absRank === 2)) {
+    // 2-square leg first (horizontal if |dFile| === 2, vertical if |dRank| === 2)
+    const ex = absFile === 2 ? bx : ax;
+    const ez = absFile === 2 ? az : bz;
+
+    const u1x = Math.sign(ex - ax);
+    const u1z = Math.sign(ez - az);
+    const u2x = Math.sign(bx - ex);
+    const u2z = Math.sign(bz - ez);
+
+    const sx = ax + u1x * startOffset;
+    const sz = az + u1z * startOffset;
+    const tx = bx + u2x * tipOffset;
+    const tz = bz + u2z * tipOffset;
+    const hbx = tx - u2x * headLength;
+    const hbz = tz - u2z * headLength;
+
+    const ox = ex + u1x * halfShaft - u2x * halfShaft;
+    const oz = ez + u1z * halfShaft - u2z * halfShaft;
+    const ix = ex - u1x * halfShaft + u2x * halfShaft;
+    const iz = ez - u1z * halfShaft + u2z * halfShaft;
+
+    moveToWorld(sx - u2x * halfShaft, sz - u2z * halfShaft);
+    lineToWorld(ox, oz);
+    lineToWorld(hbx + u1x * halfShaft, hbz + u1z * halfShaft);
+    lineToWorld(hbx + u1x * halfHead, hbz + u1z * halfHead);
+    lineToWorld(tx, tz);
+    lineToWorld(hbx - u1x * halfHead, hbz - u1z * halfHead);
+    lineToWorld(hbx - u1x * halfShaft, hbz - u1z * halfShaft);
+    lineToWorld(ix, iz);
+    lineToWorld(sx + u2x * halfShaft, sz + u2z * halfShaft);
+    shape.closePath();
+  } else {
+    const vx = bx - ax;
+    const vz = bz - az;
+    const dist = Math.hypot(vx, vz);
+    if (dist > 0.001) {
+      const ux = vx / dist;
+      const uz = vz / dist;
+      const px = -uz;
+      const pz = ux;
+
+      const sx = ax + ux * startOffset;
+      const sz = az + uz * startOffset;
+      const tx = bx + ux * tipOffset;
+      const tz = bz + uz * tipOffset;
+      const hbx = tx - ux * headLength;
+      const hbz = tz - uz * headLength;
+
+      moveToWorld(sx + px * halfShaft, sz + pz * halfShaft);
+      lineToWorld(hbx + px * halfShaft, hbz + pz * halfShaft);
+      lineToWorld(hbx + px * halfHead, hbz + pz * halfHead);
+      lineToWorld(tx, tz);
+      lineToWorld(hbx - px * halfHead, hbz - pz * halfHead);
+      lineToWorld(hbx - px * halfShaft, hbz - pz * halfShaft);
+      lineToWorld(sx - px * halfShaft, sz - pz * halfShaft);
+      shape.closePath();
+    }
+  }
+
+  const geom = new THREE.ShapeGeometry(shape);
+  geom.rotateX(-Math.PI * 0.5);
+  return geom;
+}
+
+function Arrow3DMesh({
+  from,
+  to,
+  material,
+}: {
+  from: Square;
+  to: Square;
+  material: THREE.MeshBasicMaterial;
+}) {
+  const geom = useMemo(() => createArrow3DGeometry(from, to), [from, to]);
+
+  useEffect(() => {
+    return () => {
+      geom.dispose();
+    };
+  }, [geom]);
+
+  return <mesh position={[0, 0.015, 0]} geometry={geom} material={material} />;
 }
 
 declare global {
@@ -299,10 +454,13 @@ function ChessSceneInner({
   legalTargets,
   lastMove,
   checkSquare,
+  premove = null,
+  canPremove = false,
   activeCutscene,
   skipCutsceneNonce,
   paused = false,
   onSquareClick,
+  onCancelPremove,
   onCutsceneComplete,
   onHudCue,
   onPlaySfx,
@@ -316,7 +474,7 @@ function ChessSceneInner({
     warmPieceGeometries();
   }, []);
 
-  // Idle shader & geometry pre-warm on initial mount so first 2D->3D capture has zero compile hitch
+  // Idle shader, geometry, & lazy kill-pack pre-warm on initial mount
   useEffect(() => {
     let cancelled = false;
     let idleId: number | null = null;
@@ -325,6 +483,7 @@ function ChessSceneInner({
     const prewarm = () => {
       if (cancelled) return;
       warmPieceGeometries();
+      void preloadKillPacks();
       try {
         gl.compile(scene, camera);
         invalidate();
@@ -347,7 +506,7 @@ function ChessSceneInner({
     if (win?.requestIdleCallback) {
       idleId = win.requestIdleCallback(prewarm, { timeout: 600 });
     } else if (typeof window !== "undefined") {
-      timeoutId = window.setTimeout(prewarm, 150);
+      timeoutId = window.setTimeout(prewarm, 200);
     }
 
     return () => {
@@ -369,7 +528,7 @@ function ChessSceneInner({
     if (paused || wasPaused) {
       invalidate();
     }
-  }, [paused, fen, theme, orientation, cameraMode, activeCutscene, invalidate]);
+  }, [paused, fen, theme, orientation, cameraMode, premove, activeCutscene, invalidate]);
 
   // Singleton per-canvas VFX pool & Camera rig
   const vfxManager = useMemo(() => new VfxPoolManager(), []);
@@ -525,6 +684,39 @@ function ChessSceneInner({
       opacity: 0.26,
       depthWrite: false,
     });
+    const premoveMat = new THREE.MeshBasicMaterial({
+      color: "#e04848",
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+    });
+
+    // Shared annotation materials (reused across all right-click arrows & square highlights -> zero material leaks!)
+    const arrowMats: Record<string, THREE.MeshBasicMaterial> = {};
+    const arrowPreviewMats: Record<string, THREE.MeshBasicMaterial> = {};
+    const highlightSquareMats: Record<string, THREE.MeshBasicMaterial> = {};
+    for (const color of ANNOTATION_COLORS) {
+      arrowMats[color] = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.8,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      arrowPreviewMats[color] = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      highlightSquareMats[color] = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.54,
+        depthWrite: false,
+      });
+    }
 
     // Shared highlight geometries
     const quadGeom = new THREE.PlaneGeometry(0.98, 0.98);
@@ -583,6 +775,10 @@ function ChessSceneInner({
       checkGlowMat,
       checkRingMat,
       hoverMat,
+      premoveMat,
+      arrowMats,
+      arrowPreviewMats,
+      highlightSquareMats,
       quadGeom,
       frameRingGeom,
       legalDotGeom,
@@ -615,6 +811,12 @@ function ChessSceneInner({
       resources.checkGlowMat.dispose();
       resources.checkRingMat.dispose();
       resources.hoverMat.dispose();
+      resources.premoveMat.dispose();
+      for (const color of ANNOTATION_COLORS) {
+        resources.arrowMats[color].dispose();
+        resources.arrowPreviewMats[color].dispose();
+        resources.highlightSquareMats[color].dispose();
+      }
       resources.quadGeom.dispose();
       resources.frameRingGeom.dispose();
       resources.legalDotGeom.dispose();
@@ -935,14 +1137,102 @@ function ChessSceneInner({
     slideTracksRef.current = tracks;
   }, [lastMove, fen, pieces, activeCutscene, paused]);
 
-  // Highlight & check pulse refs
+  // Highlight, check pulse, & 3D right-click annotation state/refs
   const checkRingRef = useRef<THREE.Mesh>(null);
   const hoverMeshRef = useRef<THREE.Mesh>(null);
   const hoverPosScratch = useRef(new THREE.Vector3());
 
-  // Reset pointer cursor on interactive toggle / unmount
+  const [drawnArrows, setDrawnArrows] = useState<DrawnArrow3D[]>([]);
+  const [highlightedSquares, setHighlightedSquares] = useState<Record<string, string>>({});
+  const hasAnnotationsRef = useRef(false);
+  hasAnnotationsRef.current =
+    drawnArrows.length > 0 || Object.keys(highlightedSquares).length > 0;
+
+  const previewArrowMeshRef = useRef<THREE.Mesh>(null);
+  const previewArrowGeomRef = useRef<THREE.BufferGeometry | null>(null);
+  const rightDragRef = useRef<{
+    startSq: Square;
+    lastSq: Square | null;
+    color: string;
+  } | null>(null);
+
+  const onCancelPremoveRef = useRef(onCancelPremove);
+  onCancelPremoveRef.current = onCancelPremove;
+
+  const clearPreviewArrow = useCallback(() => {
+    const mesh = previewArrowMeshRef.current;
+    if (mesh) {
+      mesh.visible = false;
+      mesh.geometry = resources.quadGeom;
+    }
+    if (previewArrowGeomRef.current) {
+      previewArrowGeomRef.current.dispose();
+      previewArrowGeomRef.current = null;
+    }
+  }, [resources]);
+
+  const updatePreviewArrow = useCallback(
+    (from: Square, to: Square | null, color: string) => {
+      const mesh = previewArrowMeshRef.current;
+      if (mesh) {
+        mesh.geometry = resources.quadGeom;
+      }
+      if (previewArrowGeomRef.current) {
+        previewArrowGeomRef.current.dispose();
+        previewArrowGeomRef.current = null;
+      }
+      if (!mesh) return;
+
+      if (to && to !== from) {
+        const geom = createArrow3DGeometry(from, to);
+        previewArrowGeomRef.current = geom;
+        mesh.geometry = geom;
+        mesh.material =
+          resources.arrowPreviewMats[color] ??
+          resources.arrowPreviewMats[ARROW_COLOR_DEFAULT];
+        mesh.visible = true;
+      } else {
+        mesh.visible = false;
+      }
+      invalidate();
+    },
+    [resources, invalidate]
+  );
+
+  const clearAnnotations = useCallback(() => {
+    if (!hasAnnotationsRef.current) return;
+    setDrawnArrows([]);
+    setHighlightedSquares({});
+    invalidate();
+  }, [invalidate]);
+
+  // Clear 3D arrows & square highlights on move (FEN change) or cutscene start
   useEffect(() => {
-    if (!interactive && typeof document !== "undefined") {
+    setDrawnArrows([]);
+    setHighlightedSquares({});
+    rightDragRef.current = null;
+    clearPreviewArrow();
+  }, [fen, activeCutscene, clearPreviewArrow]);
+
+  // Clean up preview arrow if user releases right-click outside the 8x8 board hit-plane or on unmount
+  useEffect(() => {
+    const handleWindowPointerUp = (e: PointerEvent) => {
+      if (e.button === 2 && rightDragRef.current) {
+        rightDragRef.current = null;
+        clearPreviewArrow();
+      }
+    };
+    window.addEventListener("pointerup", handleWindowPointerUp);
+    return () => {
+      window.removeEventListener("pointerup", handleWindowPointerUp);
+      clearPreviewArrow();
+    };
+  }, [clearPreviewArrow]);
+
+  // Reset pointer cursor on interactive/premove toggle or unmount
+  const canControlBoard = interactive || canPremove;
+  useEffect(() => {
+    if (!canControlBoard && typeof document !== "undefined") {
       document.body.style.cursor = "default";
     }
     return () => {
@@ -950,7 +1240,7 @@ function ChessSceneInner({
         document.body.style.cursor = "default";
       }
     };
-  }, [interactive]);
+  }, [canControlBoard]);
 
   // Ref-driven animation loop for smooth sliding, cutscene hiding, and King-in-check pulse
   useFrame((state, rawDelta) => {
@@ -1097,10 +1387,51 @@ function ChessSceneInner({
     }
   });
 
-  // Board hit-plane raycasting (click-to-move + crisp pointer hover)
+  // Board hit-plane raycasting (click-to-move, premove input, & Chess.com right-click arrows/highlights)
+  const handlePointerDown = useCallback(
+    (e: ThreeEvent<PointerEvent>) => {
+      if (activeCutscene) return;
+
+      if (e.nativeEvent.button === 2) {
+        e.stopPropagation();
+        onCancelPremoveRef.current?.();
+        const sq = worldToSquare(e.point.x, e.point.z);
+        if (!sq) return;
+        rightDragRef.current = {
+          startSq: sq,
+          lastSq: sq,
+          color: getAnnotationColor3D(e.nativeEvent),
+        };
+        clearPreviewArrow();
+        return;
+      }
+
+      if (e.nativeEvent.button === 0) {
+        clearAnnotations();
+      }
+    },
+    [activeCutscene, clearAnnotations, clearPreviewArrow]
+  );
+
   const handlePointerMove = useCallback(
     (e: ThreeEvent<PointerEvent>) => {
-      if (!interactive || activeCutscene) {
+      if (activeCutscene) {
+        if (hoverMeshRef.current) hoverMeshRef.current.visible = false;
+        return;
+      }
+
+      const rState = rightDragRef.current;
+      if (rState) {
+        e.stopPropagation();
+        const sq = worldToSquare(e.point.x, e.point.z);
+        if (sq !== rState.lastSq) {
+          rState.lastSq = sq;
+          updatePreviewArrow(rState.startSq, sq, rState.color);
+        }
+        return;
+      }
+
+      if (!canControlBoard) {
         if (hoverMeshRef.current) hoverMeshRef.current.visible = false;
         return;
       }
@@ -1124,7 +1455,48 @@ function ChessSceneInner({
         }
       }
     },
-    [interactive, activeCutscene]
+    [canControlBoard, activeCutscene, updatePreviewArrow]
+  );
+
+  const handlePointerUp = useCallback(
+    (e: ThreeEvent<PointerEvent>) => {
+      const rState = rightDragRef.current;
+      if (e.nativeEvent.button !== 2 || !rState) return;
+      e.stopPropagation();
+      rightDragRef.current = null;
+      clearPreviewArrow();
+
+      const endSq = worldToSquare(e.point.x, e.point.z);
+      if (!endSq) return;
+
+      if (endSq === rState.startSq) {
+        setHighlightedSquares((prev) => {
+          if (prev[rState.startSq] === rState.color) {
+            const next = { ...prev };
+            delete next[rState.startSq];
+            return next;
+          }
+          return { ...prev, [rState.startSq]: rState.color };
+        });
+      } else {
+        setDrawnArrows((prev) => {
+          const idx = prev.findIndex(
+            (a) => a.from === rState.startSq && a.to === endSq
+          );
+          if (idx >= 0) {
+            if (prev[idx].color === rState.color) {
+              return [...prev.slice(0, idx), ...prev.slice(idx + 1)];
+            }
+            const next = [...prev];
+            next[idx] = { from: rState.startSq, to: endSq, color: rState.color };
+            return next;
+          }
+          return [...prev, { from: rState.startSq, to: endSq, color: rState.color }];
+        });
+      }
+      invalidate();
+    },
+    [clearPreviewArrow, invalidate]
   );
 
   const handlePointerOut = useCallback(() => {
@@ -1136,16 +1508,18 @@ function ChessSceneInner({
 
   const handlePointerClick = useCallback(
     (e: ThreeEvent<MouseEvent>) => {
-      if (!interactive || activeCutscene) return;
+      if (e.nativeEvent.button !== 0) return;
+      if (!canControlBoard || activeCutscene) return;
       // Ignore orbit drag releases
       if (e.delta > 6) return;
       e.stopPropagation();
+      clearAnnotations();
       const sq = worldToSquare(e.point.x, e.point.z);
       if (sq) {
         onSquareClick(sq);
       }
     },
-    [interactive, activeCutscene, onSquareClick]
+    [canControlBoard, activeCutscene, clearAnnotations, onSquareClick]
   );
 
   // Precomputed highlight positions
@@ -1161,9 +1535,26 @@ function ChessSceneInner({
     () => (lastMove ? squareToWorld(lastMove.to) : null),
     [lastMove]
   );
+  const premoveFromPos = useMemo(
+    () => (premove ? squareToWorld(premove.from) : null),
+    [premove]
+  );
+  const premoveToPos = useMemo(
+    () => (premove ? squareToWorld(premove.to) : null),
+    [premove]
+  );
   const checkPos = useMemo(
     () => (checkSquare ? squareToWorld(checkSquare) : null),
     [checkSquare]
+  );
+  const highlightedSquareEntries = useMemo(
+    () =>
+      Object.entries(highlightedSquares).map(([sq, color]) => ({
+        square: sq as Square,
+        color,
+        pos: squareToWorld(sq as Square),
+      })),
+    [highlightedSquares]
   );
 
   const registerPieceMesh = useCallback(
@@ -1261,11 +1652,13 @@ function ChessSceneInner({
           <planeGeometry args={[8.88, 8.88]} />
         </mesh>
 
-        {/* Invisible board raycast plane for crisp click-to-move */}
+        {/* Invisible board raycast plane for crisp click-to-move, premove, & right-click arrows */}
         <mesh
           position={[0, 0.004, 0]}
           rotation={[-Math.PI * 0.5, 0, 0]}
+          onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
           onPointerOut={handlePointerOut}
           onClick={handlePointerClick}
         >
@@ -1274,7 +1667,7 @@ function ChessSceneInner({
         </mesh>
       </group>
 
-      {/* Board square highlights (last move, selected, hover, check, instanced legal markers) */}
+      {/* Board square highlights (last move, premove, right-click highlights/arrows, selected, hover, check) */}
       <group name="gambit-highlights">
         {lastFromPos && (
           <mesh
@@ -1290,6 +1683,53 @@ function ChessSceneInner({
             material={resources.lastMoveMat}
           />
         )}
+
+        {premoveFromPos && (
+          <mesh
+            position={[premoveFromPos.x, 0.004, premoveFromPos.z]}
+            geometry={resources.quadGeom}
+            material={resources.premoveMat}
+          />
+        )}
+        {premoveToPos && (
+          <mesh
+            position={[premoveToPos.x, 0.004, premoveToPos.z]}
+            geometry={resources.quadGeom}
+            material={resources.premoveMat}
+          />
+        )}
+
+        {highlightedSquareEntries.map((entry) => (
+          <mesh
+            key={entry.square}
+            position={[entry.pos.x, 0.0045, entry.pos.z]}
+            geometry={resources.quadGeom}
+            material={
+              resources.highlightSquareMats[entry.color] ??
+              resources.highlightSquareMats[ARROW_COLOR_DEFAULT]
+            }
+          />
+        ))}
+
+        {drawnArrows.map((arrow) => (
+          <Arrow3DMesh
+            key={`${arrow.from}-${arrow.to}`}
+            from={arrow.from}
+            to={arrow.to}
+            material={
+              resources.arrowMats[arrow.color] ??
+              resources.arrowMats[ARROW_COLOR_DEFAULT]
+            }
+          />
+        ))}
+
+        <mesh
+          ref={previewArrowMeshRef}
+          visible={false}
+          position={[0, 0.016, 0]}
+          geometry={resources.quadGeom}
+          material={resources.arrowPreviewMats[ARROW_COLOR_DEFAULT]}
+        />
 
         {selectedPos && (
           <>
@@ -1424,7 +1864,10 @@ export function ChessScene(props: ChessSceneProps) {
       : [1, 1.75];
 
   return (
-    <div className="relative h-full w-full overflow-hidden">
+    <div
+      className="relative h-full w-full overflow-hidden"
+      onContextMenu={(e) => e.preventDefault()}
+    >
       <Canvas
         frameloop={paused ? "demand" : "always"}
         shadows

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   ALL_KILL_IDS,
   KILLS_BY_PIECE,
@@ -10,7 +10,11 @@ import {
   type VfxPoolAPI,
 } from "@/types/kill";
 import type { PieceType } from "@/types/chess";
-import { KILL_ANIMATIONS, isKillRegistered } from "@/engine/kills/registry";
+import {
+  KILL_ANIMATIONS,
+  isKillRegistered,
+  preloadKillPacks,
+} from "@/engine/kills/registry";
 import { getPieceGeometry } from "@/engine/pieceGeometries";
 
 const EXPECTED_KILL_IDS: KillId[] = [
@@ -67,6 +71,10 @@ function createMockVfx(): VfxPoolAPI {
 }
 
 describe("kills registry and Staunton geometries", () => {
+  beforeAll(async () => {
+    await preloadKillPacks();
+  });
+
   it("registers all 24 exact KillIds in both KILL_CATALOG and KILL_ANIMATIONS", () => {
     expect(ALL_KILL_IDS).toHaveLength(24);
     expect(new Set(ALL_KILL_IDS)).toEqual(new Set(EXPECTED_KILL_IDS));

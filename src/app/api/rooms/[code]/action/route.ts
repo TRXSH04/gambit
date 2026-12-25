@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { notifyRoomUpdated } from "@/lib/roomBroadcaster";
 import { RoomError, applyRoomAction } from "@/lib/roomStore";
 import type { RoomActionRequest } from "@/types/room";
 
@@ -25,6 +26,8 @@ export async function POST(
       playerName: body.playerName,
       cutsceneId: body.cutsceneId,
     });
+
+    notifyRoomUpdated(room);
 
     return NextResponse.json(
       { room },

@@ -14,7 +14,11 @@ import {
 } from "@/types/kill";
 import { getEnPassantCapturedSquare, squareToWorld } from "./boardCoords";
 import type { CameraRigController, OrbitControlsLike } from "./cameraRig";
-import { getKillAnimation } from "./kills/registry";
+import {
+  areKillPacksLoaded,
+  getKillAnimation,
+  preloadKillPacks,
+} from "./kills/registry";
 import { getPieceGeometry } from "./pieceGeometries";
 import type { VfxPoolManager } from "./vfxPool";
 
@@ -119,6 +123,7 @@ export function CutsceneDirector({
   const { camera } = useThree();
   const sceneGroupRef = useRef<THREE.Group>(null);
   const sessionRef = useRef<ActiveSession | null>(null);
+  const pendingCutsceneIdRef = useRef<string | null>(null);
   const completedIdRef = useRef<string | null>(null);
   const lastSkipNonceRef = useRef<number>(skipCutsceneNonce);
 
@@ -169,6 +174,7 @@ export function CutsceneDirector({
     if (!group) return;
 
     if (!activeCutscene) {
+      pendingCutsceneIdRef.current = null;
       if (sessionRef.current) {
         teardownSession(false);
       }
@@ -188,125 +194,157 @@ export function CutsceneDirector({
       teardownSession(false);
     }
 
-    vfxManager.reset();
-    disposeObjectTree(group);
-    moodTargetRef.current.mood = "neutral";
-    moodTargetRef.current.intensity = 0;
+    let cancelled = false;
 
-    const attackerStart = squareToWorld(activeCutscene.fromSquare);
-    const victimStart = squareToWorld(activeCutscene.toSquare);
+    const startCutsceneSession = (cutscene: CutsceneRequest) => {
+      if (
+        cancelled ||
+        sessionRef.current?.id === cutscene.id ||
+        completedIdRef.current === cutscene.id
+      ) {
+        return;
+      }
 
-    // Clone piece materials so animations can tint/fade/glow stand-in meshes freely
-    // without mutating shared board materials. Shared Staunton geometries have userData.shared = true.
-    const attackerMat = (
-      activeCutscene.attackerColor === "w" ? whitePieceMat : blackPieceMat
-    ).clone();
-    attackerMat.userData.shared = false;
+      const activeGroup = sceneGroupRef.current;
+      if (!activeGroup) return;
 
-    const victimMat = (
-      activeCutscene.victimColor === "w" ? whitePieceMat : blackPieceMat
-    ).clone();
-    victimMat.userData.shared = false;
+      pendingCutsceneIdRef.current = null;
+      vfxManager.reset();
+      disposeObjectTree(activeGroup);
+      moodTargetRef.current.mood = "neutral";
+      moodTargetRef.current.intensity = 0;
 
-    const attackerMesh = new THREE.Mesh(
-      getPieceGeometry(activeCutscene.attacker),
-      attackerMat
-    );
-    attackerMesh.name = "cutscene-attacker";
-    attackerMesh.castShadow = true;
-    attackerMesh.receiveShadow = true;
-    attackerMesh.position.copy(attackerStart);
-    attackerMesh.rotation.y = activeCutscene.attackerColor === "w" ? 0 : Math.PI;
+      const attackerStart = squareToWorld(cutscene.fromSquare);
+      const victimStart = squareToWorld(cutscene.toSquare);
 
-    const victimMesh = new THREE.Mesh(
-      getPieceGeometry(activeCutscene.victim),
-      victimMat
-    );
-    victimMesh.name = "cutscene-victim";
-    victimMesh.castShadow = true;
-    victimMesh.receiveShadow = true;
-    victimMesh.position.copy(victimStart);
-    victimMesh.rotation.y = activeCutscene.victimColor === "w" ? 0 : Math.PI;
+      // Clone piece materials so animations can tint/fade/glow stand-in meshes freely
+      // without mutating shared board materials. Shared Staunton geometries have userData.shared = true.
+      const attackerMat = (
+        cutscene.attackerColor === "w" ? whitePieceMat : blackPieceMat
+      ).clone();
+      attackerMat.userData.shared = false;
 
-    // For non-capture promotions where attacker and target share a square, hide the stand-in victim
-    if (
-      activeCutscene.specialType === "promotion" &&
-      activeCutscene.fromSquare === activeCutscene.toSquare
-    ) {
-      victimMesh.visible = false;
-    }
+      const victimMat = (
+        cutscene.victimColor === "w" ? whitePieceMat : blackPieceMat
+      ).clone();
+      victimMat.userData.shared = false;
 
-    group.add(attackerMesh, victimMesh);
+      const attackerMesh = new THREE.Mesh(
+        getPieceGeometry(cutscene.attacker),
+        attackerMat
+      );
+      attackerMesh.name = "cutscene-attacker";
+      attackerMesh.castShadow = true;
+      attackerMesh.receiveShadow = true;
+      attackerMesh.position.copy(attackerStart);
+      attackerMesh.rotation.y = cutscene.attackerColor === "w" ? 0 : Math.PI;
 
-    const extraSquare =
-      activeCutscene.specialType === "en_passant"
-        ? getEnPassantCapturedSquare(activeCutscene.fromSquare, activeCutscene.toSquare)
-        : null;
+      const victimMesh = new THREE.Mesh(
+        getPieceGeometry(cutscene.victim),
+        victimMat
+      );
+      victimMesh.name = "cutscene-victim";
+      victimMesh.castShadow = true;
+      victimMesh.receiveShadow = true;
+      victimMesh.position.copy(victimStart);
+      victimMesh.rotation.y = cutscene.victimColor === "w" ? 0 : Math.PI;
 
-    hiddenSquaresRef.current = {
-      from: activeCutscene.fromSquare,
-      to: activeCutscene.toSquare,
-      extra: extraSquare,
+      // For non-capture promotions where attacker and target share a square, hide the stand-in victim
+      if (
+        cutscene.specialType === "promotion" &&
+        cutscene.fromSquare === cutscene.toSquare
+      ) {
+        victimMesh.visible = false;
+      }
+
+      activeGroup.add(attackerMesh, victimMesh);
+
+      const extraSquare =
+        cutscene.specialType === "en_passant"
+          ? getEnPassantCapturedSquare(cutscene.fromSquare, cutscene.toSquare)
+          : null;
+
+      hiddenSquaresRef.current = {
+        from: cutscene.fromSquare,
+        to: cutscene.toSquare,
+        extra: extraSquare,
+      };
+
+      const meta = KILL_CATALOG[cutscene.killId];
+      const duration = meta ? meta.durationSec : 4.6;
+      const anim = getKillAnimation(cutscene.killId);
+
+      const ctx: KillAnimationContext = {
+        three: THREE,
+        sceneGroup: activeGroup,
+        attackerMesh,
+        victimMesh,
+        attackerStart,
+        victimStart,
+        attackerColor: cutscene.attackerColor,
+        victimColor: cutscene.victimColor,
+        attackerType: cutscene.attacker,
+        victimType: cutscene.victim,
+        promotedTo: cutscene.promotedTo,
+        vfx: vfxManager.api,
+        camera: cameraRig.api,
+        emitHud: (cue: HudCueEvent) => onHudCueRef.current(cue),
+        playSfx: (cue: string, gain?: number) => onPlaySfxRef.current(cue, gain),
+        setMood: (mood: CutsceneMood, intensity = 1) => {
+          const safeIntensity = Number.isFinite(intensity)
+            ? THREE.MathUtils.clamp(intensity, 0, 1.5)
+            : 1;
+          if (mood === "neutral" || safeIntensity <= 0) {
+            moodTargetRef.current.mood = "neutral";
+            moodTargetRef.current.intensity = 0;
+          } else {
+            moodTargetRef.current.mood = mood;
+            moodTargetRef.current.intensity = safeIntensity;
+          }
+        },
+        duration,
+        state: {},
+      };
+
+      cameraRig.beginCutscene(camera as THREE.PerspectiveCamera, controlsRef.current);
+
+      onHudCueRef.current({
+        type: "feed_banner",
+        text: cutscene.feedText,
+        durationMs: Math.round(duration * 1000),
+      });
+
+      try {
+        anim.setup?.(ctx);
+      } catch (err) {
+        console.error(`[CutsceneDirector] setup error for ${cutscene.killId}:`, err);
+      }
+
+      sessionRef.current = {
+        id: cutscene.id,
+        anim,
+        ctx,
+        duration,
+        elapsed: 0,
+        wallElapsed: 0,
+        maxWallSec: Math.max(duration + 2.4, duration * 1.65),
+      };
     };
 
-    const meta = KILL_CATALOG[activeCutscene.killId];
-    const duration = meta ? meta.durationSec : 4.6;
-    const anim = getKillAnimation(activeCutscene.killId);
-
-    const ctx: KillAnimationContext = {
-      three: THREE,
-      sceneGroup: group,
-      attackerMesh,
-      victimMesh,
-      attackerStart,
-      victimStart,
-      attackerColor: activeCutscene.attackerColor,
-      victimColor: activeCutscene.victimColor,
-      attackerType: activeCutscene.attacker,
-      victimType: activeCutscene.victim,
-      promotedTo: activeCutscene.promotedTo,
-      vfx: vfxManager.api,
-      camera: cameraRig.api,
-      emitHud: (cue: HudCueEvent) => onHudCueRef.current(cue),
-      playSfx: (cue: string, gain?: number) => onPlaySfxRef.current(cue, gain),
-      setMood: (mood: CutsceneMood, intensity = 1) => {
-        const safeIntensity = Number.isFinite(intensity)
-          ? THREE.MathUtils.clamp(intensity, 0, 1.5)
-          : 1;
-        if (mood === "neutral" || safeIntensity <= 0) {
-          moodTargetRef.current.mood = "neutral";
-          moodTargetRef.current.intensity = 0;
-        } else {
-          moodTargetRef.current.mood = mood;
-          moodTargetRef.current.intensity = safeIntensity;
-        }
-      },
-      duration,
-      state: {},
-    };
-
-    cameraRig.beginCutscene(camera as THREE.PerspectiveCamera, controlsRef.current);
-
-    onHudCueRef.current({
-      type: "feed_banner",
-      text: activeCutscene.feedText,
-      durationMs: Math.round(duration * 1000),
-    });
-
-    try {
-      anim.setup?.(ctx);
-    } catch (err) {
-      console.error(`[CutsceneDirector] setup error for ${activeCutscene.killId}:`, err);
+    if (areKillPacksLoaded()) {
+      startCutsceneSession(activeCutscene);
+    } else {
+      pendingCutsceneIdRef.current = activeCutscene.id;
+      void preloadKillPacks().then(() => {
+        startCutsceneSession(activeCutscene);
+      });
     }
 
-    sessionRef.current = {
-      id: activeCutscene.id,
-      anim,
-      ctx,
-      duration,
-      elapsed: 0,
-      wallElapsed: 0,
-      maxWallSec: Math.max(duration + 2.4, duration * 1.65),
+    return () => {
+      cancelled = true;
+      if (pendingCutsceneIdRef.current === activeCutscene.id) {
+        pendingCutsceneIdRef.current = null;
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeCutscene]);
@@ -317,6 +355,13 @@ export function CutsceneDirector({
     lastSkipNonceRef.current = skipCutsceneNonce;
     if (sessionRef.current) {
       teardownSession(true);
+    } else if (pendingCutsceneIdRef.current) {
+      const pendingId = pendingCutsceneIdRef.current;
+      pendingCutsceneIdRef.current = null;
+      if (completedIdRef.current !== pendingId) {
+        completedIdRef.current = pendingId;
+        onCompleteRef.current(pendingId);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [skipCutsceneNonce]);

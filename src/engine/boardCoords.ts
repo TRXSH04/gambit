@@ -1,11 +1,25 @@
 import * as THREE from "three";
-import type { FileChar, PieceColor, PieceType, RankChar, Square } from "@/types/chess";
+import {
+  FILES,
+  RANKS,
+  getEnPassantCapturedSquare,
+  isLightSquareIndices,
+  parseFenToPieces,
+  type ParsedPiece,
+} from "@/lib/boardHelpers";
+import type { Square } from "@/types/chess";
+
+export {
+  FILES,
+  RANKS,
+  getEnPassantCapturedSquare,
+  isLightSquareIndices,
+  parseFenToPieces,
+  type ParsedPiece,
+};
 
 export const SQUARE_SIZE = 1.0;
 export const BOARD_HALF = 4.0 * SQUARE_SIZE;
-
-export const FILES: readonly FileChar[] = ["a", "b", "c", "d", "e", "f", "g", "h"];
-export const RANKS: readonly RankChar[] = ["1", "2", "3", "4", "5", "6", "7", "8"];
 
 export const ALL_SQUARES: readonly Square[] = (() => {
   const squares: Square[] = [];
@@ -16,12 +30,6 @@ export const ALL_SQUARES: readonly Square[] = (() => {
   }
   return squares;
 })();
-
-export interface ParsedPiece {
-  square: Square;
-  type: PieceType;
-  color: PieceColor;
-}
 
 export function squareToIndices(square: Square): { fileIdx: number; rankIdx: number } {
   const fileIdx = square.charCodeAt(0) - 97; // 'a' = 97
@@ -63,63 +71,5 @@ export function worldToSquare(x: number, z: number): Square | null {
 export function isLightSquare(square: Square): boolean {
   const fileIdx = square.charCodeAt(0) - 97;
   const rankIdx = square.charCodeAt(1) - 49;
-  return ((fileIdx + rankIdx) & 1) === 1;
-}
-
-export function isLightSquareIndices(fileIdx: number, rankIdx: number): boolean {
-  return ((fileIdx + rankIdx) & 1) === 1;
-}
-
-/**
- * Parses the piece placement portion of a FEN string into positioned pieces.
- */
-export function parseFenToPieces(fen: string): ParsedPiece[] {
-  const placement = fen.trim().split(/\s+/)[0];
-  if (!placement) return [];
-
-  const rows = placement.split("/");
-  const pieces: ParsedPiece[] = [];
-
-  for (let rowIdx = 0; rowIdx < Math.min(rows.length, 8); rowIdx++) {
-    const rankIdx = 7 - rowIdx; // FEN starts at rank 8
-    const row = rows[rowIdx];
-    let fileIdx = 0;
-
-    for (let i = 0; i < row.length && fileIdx < 8; i++) {
-      const ch = row[i];
-      const digit = ch.charCodeAt(0) - 48;
-      if (digit >= 1 && digit <= 8) {
-        fileIdx += digit;
-        continue;
-      }
-
-      const lower = ch.toLowerCase();
-      if (
-        lower === "p" ||
-        lower === "n" ||
-        lower === "b" ||
-        lower === "r" ||
-        lower === "q" ||
-        lower === "k"
-      ) {
-        const color: PieceColor = ch === lower ? "b" : "w";
-        const square = `${FILES[fileIdx]}${RANKS[rankIdx]}` as Square;
-        pieces.push({
-          square,
-          type: lower as PieceType,
-          color,
-        });
-        fileIdx++;
-      }
-    }
-  }
-
-  return pieces;
-}
-
-/**
- * Computes the captured pawn's square for an en passant move (fromSquare -> toSquare).
- */
-export function getEnPassantCapturedSquare(from: Square, to: Square): Square {
-  return `${to[0]}${from[1]}` as Square;
+  return isLightSquareIndices(fileIdx, rankIdx);
 }

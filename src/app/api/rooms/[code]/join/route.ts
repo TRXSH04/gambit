@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { notifyRoomUpdated } from "@/lib/roomBroadcaster";
 import { RoomError, joinRoom } from "@/lib/roomStore";
 import type { JoinRoomRequest } from "@/types/room";
 
@@ -20,6 +21,8 @@ export async function POST(
       clientId: body.clientId,
       playerName: body.playerName,
     });
+
+    notifyRoomUpdated(result.room);
 
     return NextResponse.json(result, {
       headers: { "Cache-Control": "no-store" },

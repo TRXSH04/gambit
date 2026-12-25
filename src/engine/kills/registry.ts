@@ -1,6 +1,4 @@
 import { ALL_KILL_IDS, type KillAnimationContext, type KillAnimationModule, type KillId } from "@/types/kill";
-import { PACK_A_ANIMATIONS } from "./packA";
-import { PACK_B_ANIMATIONS } from "./packB";
 
 /**
  * Minimal safe fallback animation so an unknown or unregistered killId can never stall gameplay.
@@ -45,23 +43,58 @@ const FALLBACK_ANIMATION: KillAnimationModule = {
   },
 };
 
-const combined: Partial<Record<KillId, KillAnimationModule>> = {
-  ...PACK_A_ANIMATIONS,
-  ...PACK_B_ANIMATIONS,
-};
+const loadedAnimations: Partial<Record<KillId, KillAnimationModule>> = {};
+let packsLoaded = false;
+let preloadPromise: Promise<void> | null = null;
 
 export const KILL_ANIMATIONS: Record<KillId, KillAnimationModule> = ALL_KILL_IDS.reduce(
   (acc, id) => {
-    acc[id] = combined[id] ?? FALLBACK_ANIMATION;
+    acc[id] = FALLBACK_ANIMATION;
     return acc;
   },
   {} as Record<KillId, KillAnimationModule>
 );
 
+/**
+ * Dynamically imports both kill animation packs once (cached singleton promise),
+ * keeping the initial 3D bundle lean until idle or first capture cutscene.
+ */
+export function preloadKillPacks(): Promise<void> {
+  if (packsLoaded) {
+    return Promise.resolve();
+  }
+  if (!preloadPromise) {
+    preloadPromise = Promise.all([import("./packA"), import("./packB")])
+      .then(([modA, modB]) => {
+        const combined: Partial<Record<KillId, KillAnimationModule>> = {
+          ...modA.PACK_A_ANIMATIONS,
+          ...modB.PACK_B_ANIMATIONS,
+        };
+        for (const id of ALL_KILL_IDS) {
+          const anim = combined[id];
+          if (anim) {
+            loadedAnimations[id] = anim;
+            KILL_ANIMATIONS[id] = anim;
+          }
+        }
+        packsLoaded = true;
+      })
+      .catch((err) => {
+        preloadPromise = null;
+        console.error("[kills/registry] Failed to dynamically load kill packs:", err);
+      });
+  }
+  return preloadPromise;
+}
+
+export function areKillPacksLoaded(): boolean {
+  return packsLoaded;
+}
+
 export function isKillRegistered(killId: KillId): boolean {
-  return Boolean(combined[killId]);
+  return Boolean(loadedAnimations[killId]);
 }
 
 export function getKillAnimation(killId: KillId): KillAnimationModule {
-  return KILL_ANIMATIONS[killId] ?? FALLBACK_ANIMATION;
+  return loadedAnimations[killId] ?? KILL_ANIMATIONS[killId] ?? FALLBACK_ANIMATION;
 }

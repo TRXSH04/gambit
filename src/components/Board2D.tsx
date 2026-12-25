@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PieceColor, Square } from "@/types/chess";
 import type { ThemeDefinition } from "@/types/theme";
 import { deriveBoard3DPalette } from "@/themes/themeEngine";
@@ -10,8 +10,13 @@ import {
   isLightSquareIndices,
   parseFenToPieces,
   type ParsedPiece,
-} from "@/engine/boardCoords";
+} from "@/lib/boardHelpers";
 import { ChessPiece2D } from "./ChessPiece2D";
+
+export interface PremoveSpec {
+  from: Square;
+  to: Square;
+}
 
 export interface Board2DProps {
   fen: string;
@@ -22,13 +27,138 @@ export interface Board2DProps {
   legalTargets: Square[];
   lastMove: { from: Square; to: Square } | null;
   checkSquare: Square | null;
+  premove?: PremoveSpec | null;
+  canPremove?: boolean;
+  myColor?: PieceColor | null;
   onSquareClick: (square: Square) => void;
   onMoveDrop: (from: Square, to: Square) => void;
+  onCancelPremove?: () => void;
 }
 
 const DRAG_THRESHOLD_PX = 5;
 const GLIDE_DURATION_MS = 135;
 const GLIDE_EASING = "cubic-bezier(0.2, 0.9, 0.25, 1)";
+
+const ARROW_COLOR_DEFAULT = "#f59e0b";
+const ARROW_COLOR_SHIFT = "#22c55e";
+const ARROW_COLOR_CTRL = "#ef4444";
+const ARROW_COLOR_ALT = "#38bdf8";
+
+const ARROW_START_OFFSET = 28;
+const ARROW_TIP_OFFSET = 12;
+const ARROW_HEAD_LENGTH = 34;
+const ARROW_HALF_SHAFT = 10.5;
+const ARROW_HALF_HEAD = 24.5;
+
+interface DrawnArrow {
+  from: Square;
+  to: Square;
+  color: string;
+}
+
+function getAnnotationColor(e: {
+  shiftKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+}): string {
+  if (e.ctrlKey || e.metaKey) return ARROW_COLOR_CTRL;
+  if (e.shiftKey) return ARROW_COLOR_SHIFT;
+  if (e.altKey) return ARROW_COLOR_ALT;
+  return ARROW_COLOR_DEFAULT;
+}
+
+/**
+ * Builds a single closed, zero-overlap SVG path in the 800x800 board viewBox.
+ * Knight jumps render as Chess.com-style 90-degree L-shaped bent arrows (2-square leg first,
+ * then 1-square turn into the arrowhead); all other pairs render as crisp straight arrows.
+ */
+function buildSvgArrowPath(from: Square, to: Square, orientation: PieceColor): string {
+  if (from === to) return "";
+
+  const fromVis = squareToVisual(from, orientation);
+  const toVis = squareToVisual(to, orientation);
+
+  const ax = fromVis.col * 100 + 50;
+  const ay = fromVis.row * 100 + 50;
+  const bx = toVis.col * 100 + 50;
+  const by = toVis.row * 100 + 50;
+
+  const dCol = toVis.col - fromVis.col;
+  const dRow = toVis.row - fromVis.row;
+  const absCol = Math.abs(dCol);
+  const absRow = Math.abs(dRow);
+
+  if ((absCol === 2 && absRow === 1) || (absCol === 1 && absRow === 2)) {
+    // 2-square leg first, then 1-square turn into arrowhead
+    const ex = absCol === 2 ? bx : ax;
+    const ey = absCol === 2 ? ay : by;
+
+    const u1x = Math.sign(ex - ax);
+    const u1y = Math.sign(ey - ay);
+    const u2x = Math.sign(bx - ex);
+    const u2y = Math.sign(by - ey);
+
+    const sx = ax + u1x * ARROW_START_OFFSET;
+    const sy = ay + u1y * ARROW_START_OFFSET;
+    const tx = bx + u2x * ARROW_TIP_OFFSET;
+    const ty = by + u2y * ARROW_TIP_OFFSET;
+    const hbx = tx - u2x * ARROW_HEAD_LENGTH;
+    const hby = ty - u2y * ARROW_HEAD_LENGTH;
+
+    const ox = ex + u1x * ARROW_HALF_SHAFT - u2x * ARROW_HALF_SHAFT;
+    const oy = ey + u1y * ARROW_HALF_SHAFT - u2y * ARROW_HALF_SHAFT;
+    const ix = ex - u1x * ARROW_HALF_SHAFT + u2x * ARROW_HALF_SHAFT;
+    const iy = ey - u1y * ARROW_HALF_SHAFT + u2y * ARROW_HALF_SHAFT;
+
+    const p1x = sx - u2x * ARROW_HALF_SHAFT;
+    const p1y = sy - u2y * ARROW_HALF_SHAFT;
+    const p3x = hbx + u1x * ARROW_HALF_SHAFT;
+    const p3y = hby + u1y * ARROW_HALF_SHAFT;
+    const p4x = hbx + u1x * ARROW_HALF_HEAD;
+    const p4y = hby + u1y * ARROW_HALF_HEAD;
+    const p6x = hbx - u1x * ARROW_HALF_HEAD;
+    const p6y = hby - u1y * ARROW_HALF_HEAD;
+    const p7x = hbx - u1x * ARROW_HALF_SHAFT;
+    const p7y = hby - u1y * ARROW_HALF_SHAFT;
+    const p9x = sx + u2x * ARROW_HALF_SHAFT;
+    const p9y = sy + u2y * ARROW_HALF_SHAFT;
+
+    return `M${p1x} ${p1y} L${ox} ${oy} L${p3x} ${p3y} L${p4x} ${p4y} L${tx} ${ty} L${p6x} ${p6y} L${p7x} ${p7y} L${ix} ${iy} L${p9x} ${p9y} Z`;
+  }
+
+  const vx = bx - ax;
+  const vy = by - ay;
+  const dist = Math.hypot(vx, vy);
+  if (dist < 1) return "";
+
+  const ux = vx / dist;
+  const uy = vy / dist;
+  const px = -uy;
+  const py = ux;
+
+  const sx = ax + ux * ARROW_START_OFFSET;
+  const sy = ay + uy * ARROW_START_OFFSET;
+  const tx = bx + ux * ARROW_TIP_OFFSET;
+  const ty = by + uy * ARROW_TIP_OFFSET;
+  const hbx = tx - ux * ARROW_HEAD_LENGTH;
+  const hby = ty - uy * ARROW_HEAD_LENGTH;
+
+  const p1x = sx + px * ARROW_HALF_SHAFT;
+  const p1y = sy + py * ARROW_HALF_SHAFT;
+  const p2x = hbx + px * ARROW_HALF_SHAFT;
+  const p2y = hby + py * ARROW_HALF_SHAFT;
+  const p3x = hbx + px * ARROW_HALF_HEAD;
+  const p3y = hby + py * ARROW_HALF_HEAD;
+  const p5x = hbx - px * ARROW_HALF_HEAD;
+  const p5y = hby - py * ARROW_HALF_HEAD;
+  const p6x = hbx - px * ARROW_HALF_SHAFT;
+  const p6y = hby - py * ARROW_HALF_SHAFT;
+  const p7x = sx - px * ARROW_HALF_SHAFT;
+  const p7y = sy - py * ARROW_HALF_SHAFT;
+
+  return `M${p1x} ${p1y} L${p2x} ${p2y} L${p3x} ${p3y} L${tx} ${ty} L${p5x} ${p5y} L${p6x} ${p6y} L${p7x} ${p7y} Z`;
+}
 
 interface VisualCoord {
   col: number;
@@ -153,6 +283,14 @@ interface ActiveDragState {
   sourceSlotEl: HTMLDivElement | null;
 }
 
+interface RightDragState {
+  pointerId: number;
+  startSq: Square;
+  lastSq: Square | null;
+  color: string;
+  rect: DOMRect;
+}
+
 export const Board2D: React.FC<Board2DProps> = ({
   fen,
   orientation,
@@ -162,12 +300,24 @@ export const Board2D: React.FC<Board2DProps> = ({
   legalTargets,
   lastMove,
   checkSquare,
+  premove = null,
+  canPremove = false,
+  myColor = null,
   onSquareClick,
   onMoveDrop,
+  onCancelPremove,
 }) => {
   const palette = useMemo(() => deriveBoard3DPalette(theme), [theme]);
   const pieces: ParsedPiece[] = useMemo(() => parseFenToPieces(fen), [fen]);
   const activeTurn = useMemo(() => parseFenTurn(fen), [fen]);
+
+  // Right-click drawn arrows & square highlights (cleared on left-click or new move)
+  const [drawnArrows, setDrawnArrows] = useState<DrawnArrow[]>([]);
+  const [highlightedSquares, setHighlightedSquares] = useState<Record<string, string>>({});
+
+  const hasAnnotationsRef = useRef(false);
+  hasAnnotationsRef.current =
+    drawnArrows.length > 0 || Object.keys(highlightedSquares).length > 0;
 
   const pieceBySquare = useMemo(() => {
     const map = new Map<Square, ParsedPiece>();
@@ -179,10 +329,11 @@ export const Board2D: React.FC<Board2DProps> = ({
 
   const legalTargetSet = useMemo(() => new Set<Square>(legalTargets), [legalTargets]);
 
-  // DOM refs for zero-setState 60/120fps drag-and-drop & GPU glide transitions
+  // DOM refs for zero-setState 60/120fps drag-and-drop, GPU glide transitions, & live preview arrow
   const boardRef = useRef<HTMLDivElement | null>(null);
   const dragGhostRef = useRef<HTMLDivElement | null>(null);
   const hoverRingRef = useRef<HTMLDivElement | null>(null);
+  const previewArrowPathRef = useRef<SVGPathElement | null>(null);
   const pieceSlotMapRef = useRef<Map<Square, HTMLDivElement>>(new Map());
   const pieceGlideMapRef = useRef<Map<Square, HTMLDivElement>>(new Map());
 
@@ -191,6 +342,10 @@ export const Board2D: React.FC<Board2DProps> = ({
   orientationRef.current = orientation;
   const interactiveRef = useRef(interactive);
   interactiveRef.current = interactive;
+  const canPremoveRef = useRef(canPremove);
+  canPremoveRef.current = canPremove;
+  const myColorRef = useRef(myColor);
+  myColorRef.current = myColor;
   const selectedSquareRef = useRef(selectedSquare);
   selectedSquareRef.current = selectedSquare;
   const legalTargetSetRef = useRef(legalTargetSet);
@@ -203,12 +358,29 @@ export const Board2D: React.FC<Board2DProps> = ({
   onSquareClickRef.current = onSquareClick;
   const onMoveDropRef = useRef(onMoveDrop);
   onMoveDropRef.current = onMoveDrop;
+  const onCancelPremoveRef = useRef(onCancelPremove);
+  onCancelPremoveRef.current = onCancelPremove;
 
   const dragRef = useRef<ActiveDragState | null>(null);
+  const rightDragRef = useRef<RightDragState | null>(null);
   const lastDropMoveRef = useRef<{ from: Square; to: Square; time: number } | null>(null);
   const lastAnimatedMoveKeyRef = useRef<string | null>(
     lastMove ? `${lastMove.from}-${lastMove.to}-${fen}` : null
   );
+
+  const hidePreviewArrow = useCallback(() => {
+    const pathEl = previewArrowPathRef.current;
+    if (pathEl) {
+      pathEl.style.display = "none";
+      pathEl.setAttribute("d", "");
+    }
+  }, []);
+
+  const clearAnnotations = useCallback(() => {
+    if (!hasAnnotationsRef.current) return;
+    setDrawnArrows([]);
+    setHighlightedSquares({});
+  }, []);
 
   const cleanupDragVisuals = useCallback((state: ActiveDragState | null) => {
     const ghostEl = dragGhostRef.current;
@@ -227,13 +399,26 @@ export const Board2D: React.FC<Board2DProps> = ({
     }
   }, []);
 
-  // Cancel any active drag cleanly if board becomes non-interactive or position changes mid-drag
+  // Clear drawn arrows & highlights whenever position (FEN) changes
+  useEffect(() => {
+    setDrawnArrows([]);
+    setHighlightedSquares({});
+    rightDragRef.current = null;
+    hidePreviewArrow();
+  }, [fen, hidePreviewArrow]);
+
+  // Cancel any active drag cleanly if board control or position changes mid-drag
+  const canControlBoard = interactive || canPremove;
   useEffect(() => {
     if (dragRef.current) {
       cleanupDragVisuals(dragRef.current);
       dragRef.current = null;
     }
-  }, [interactive, fen, orientation, cleanupDragVisuals]);
+    if (rightDragRef.current) {
+      rightDragRef.current = null;
+      hidePreviewArrow();
+    }
+  }, [canControlBoard, fen, orientation, cleanupDragVisuals, hidePreviewArrow]);
 
   // Smooth GPU transform glide (~135ms) on non-drag moves (taps, opponent moves, bot replies)
   useLayoutEffect(() => {
@@ -312,118 +497,248 @@ export const Board2D: React.FC<Board2DProps> = ({
     };
   }, [fen, lastMove, orientation, pieceBySquare]);
 
-  // Pointer handlers — ZERO React setState during drag moves!
-  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (!interactiveRef.current) return;
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    if (dragRef.current !== null) return;
+  // Pointer handlers — ZERO React setState during drag moves or live right-click arrow preview!
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const boardEl = boardRef.current;
+      if (!boardEl) return;
 
-    const boardEl = boardRef.current;
-    if (!boardEl) return;
+      // Right-click hold & drag: Chess.com arrows, square highlights, & premove cancellation
+      if (e.button === 2) {
+        e.preventDefault();
+        onCancelPremoveRef.current?.();
 
-    const rect = boardEl.getBoundingClientRect();
-    const sq = clientPointToSquare(e.clientX, e.clientY, rect, orientationRef.current);
-    if (!sq) return;
+        const rect = boardEl.getBoundingClientRect();
+        const startSq = clientPointToSquare(
+          e.clientX,
+          e.clientY,
+          rect,
+          orientationRef.current
+        );
+        if (!startSq) return;
 
-    try {
-      boardEl.setPointerCapture(e.pointerId);
-    } catch {
-      // Safe fallback if pointer capture is unavailable
-    }
+        try {
+          boardEl.setPointerCapture(e.pointerId);
+        } catch {
+          // Safe fallback if pointer capture is unavailable
+        }
 
-    const piece = pieceBySquareRef.current.get(sq);
-    const isActiveTurnPiece = piece !== undefined && piece.color === activeTurnRef.current;
-    const isAlreadySelected = selectedSquareRef.current === sq;
-
-    let handledOnDown = false;
-    if (isActiveTurnPiece) {
-      // Immediately select own active-turn piece on press if not already selected
-      if (!isAlreadySelected) {
-        onSquareClickRef.current(sq);
-        handledOnDown = true;
-      }
-    } else {
-      // Clicking empty square or enemy piece (capture / deselect) fires immediately
-      onSquareClickRef.current(sq);
-      handledOnDown = true;
-    }
-
-    dragRef.current = {
-      pointerId: e.pointerId,
-      fromSq: sq,
-      startX: e.clientX,
-      startY: e.clientY,
-      rect,
-      canDrag: isActiveTurnPiece,
-      isDragging: false,
-      handledOnDown,
-      sourceSlotEl: isActiveTurnPiece ? pieceSlotMapRef.current.get(sq) ?? null : null,
-    };
-  }, []);
-
-  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const state = dragRef.current;
-    if (!state || state.pointerId !== e.pointerId || !state.canDrag) return;
-
-    if (!state.isDragging) {
-      const dx = e.clientX - state.startX;
-      const dy = e.clientY - state.startY;
-      if (dx * dx + dy * dy <= DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) {
+        rightDragRef.current = {
+          pointerId: e.pointerId,
+          startSq,
+          lastSq: startSq,
+          color: getAnnotationColor(e),
+          rect,
+        };
+        hidePreviewArrow();
         return;
       }
 
-      // Crossed 5px threshold -> enter zero-setState drag mode
-      state.isDragging = true;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
 
-      const ghostEl = dragGhostRef.current;
-      const sourceSlotEl =
-        state.sourceSlotEl ?? pieceSlotMapRef.current.get(state.fromSq) ?? null;
-      state.sourceSlotEl = sourceSlotEl;
+      // Left-click anywhere on the board clears all drawn arrows & square highlights
+      clearAnnotations();
 
-      if (ghostEl && sourceSlotEl) {
-        const svgNode = sourceSlotEl.querySelector("svg");
-        if (svgNode) {
-          ghostEl.replaceChildren(svgNode.cloneNode(true));
+      const isInteractive = interactiveRef.current;
+      const isPremoveAllowed = canPremoveRef.current;
+      if (!isInteractive && !isPremoveAllowed) return;
+      if (dragRef.current !== null) return;
+
+      const rect = boardEl.getBoundingClientRect();
+      const sq = clientPointToSquare(e.clientX, e.clientY, rect, orientationRef.current);
+      if (!sq) return;
+
+      try {
+        boardEl.setPointerCapture(e.pointerId);
+      } catch {
+        // Safe fallback if pointer capture is unavailable
+      }
+
+      const piece = pieceBySquareRef.current.get(sq);
+      const controllableColor = isInteractive
+        ? activeTurnRef.current
+        : myColorRef.current;
+      const isControllablePiece =
+        piece !== undefined &&
+        controllableColor !== null &&
+        piece.color === controllableColor;
+      const isAlreadySelected = selectedSquareRef.current === sq;
+
+      let handledOnDown = false;
+      if (isControllablePiece) {
+        // Immediately select own controllable piece on press if not already selected
+        if (!isAlreadySelected) {
+          onSquareClickRef.current(sq);
+          handledOnDown = true;
         }
-        sourceSlotEl.style.opacity = "0.22";
-        ghostEl.style.visibility = "visible";
-        ghostEl.style.opacity = "1";
-      }
-    }
-
-    const { rect } = state;
-    const squareSize = rect.width / 8;
-    const ghostEl = dragGhostRef.current;
-    if (ghostEl) {
-      const x = e.clientX - rect.left - squareSize * 0.5;
-      const y = e.clientY - rect.top - squareSize * 0.5;
-      ghostEl.style.transform = `translate3d(${x}px, ${y}px, 0) scale(1.16)`;
-    }
-
-    const hoverEl = hoverRingRef.current;
-    if (hoverEl) {
-      const hoverSq = clientPointToSquare(
-        e.clientX,
-        e.clientY,
-        rect,
-        orientationRef.current
-      );
-      if (
-        hoverSq &&
-        hoverSq !== state.fromSq &&
-        legalTargetSetRef.current.has(hoverSq)
-      ) {
-        const vis = squareToVisual(hoverSq, orientationRef.current);
-        hoverEl.style.transform = `translate3d(${vis.col * 100}%, ${vis.row * 100}%, 0)`;
-        hoverEl.style.opacity = "1";
       } else {
-        hoverEl.style.opacity = "0";
+        // Clicking empty square or enemy piece (capture / premove target / deselect) fires immediately
+        onSquareClickRef.current(sq);
+        handledOnDown = true;
       }
-    }
-  }, []);
+
+      dragRef.current = {
+        pointerId: e.pointerId,
+        fromSq: sq,
+        startX: e.clientX,
+        startY: e.clientY,
+        rect,
+        canDrag: isControllablePiece,
+        isDragging: false,
+        handledOnDown,
+        sourceSlotEl: isControllablePiece ? pieceSlotMapRef.current.get(sq) ?? null : null,
+      };
+    },
+    [clearAnnotations, hidePreviewArrow]
+  );
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      // Live zero-setState preview arrow while holding right-click
+      const rState = rightDragRef.current;
+      if (rState && rState.pointerId === e.pointerId) {
+        const curSq = clientPointToSquare(
+          e.clientX,
+          e.clientY,
+          rState.rect,
+          orientationRef.current
+        );
+        if (curSq === rState.lastSq) return;
+        rState.lastSq = curSq;
+
+        const pathEl = previewArrowPathRef.current;
+        if (pathEl) {
+          if (curSq && curSq !== rState.startSq) {
+            const d = buildSvgArrowPath(
+              rState.startSq,
+              curSq,
+              orientationRef.current
+            );
+            pathEl.setAttribute("d", d);
+            pathEl.setAttribute("fill", rState.color);
+            pathEl.style.opacity = "0.58";
+            pathEl.style.display = "";
+          } else {
+            hidePreviewArrow();
+          }
+        }
+        return;
+      }
+
+      const state = dragRef.current;
+      if (!state || state.pointerId !== e.pointerId || !state.canDrag) return;
+
+      if (!state.isDragging) {
+        const dx = e.clientX - state.startX;
+        const dy = e.clientY - state.startY;
+        if (dx * dx + dy * dy <= DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) {
+          return;
+        }
+
+        // Crossed 5px threshold -> enter zero-setState drag mode
+        state.isDragging = true;
+
+        const ghostEl = dragGhostRef.current;
+        const sourceSlotEl =
+          state.sourceSlotEl ?? pieceSlotMapRef.current.get(state.fromSq) ?? null;
+        state.sourceSlotEl = sourceSlotEl;
+
+        if (ghostEl && sourceSlotEl) {
+          const svgNode = sourceSlotEl.querySelector("svg");
+          if (svgNode) {
+            ghostEl.replaceChildren(svgNode.cloneNode(true));
+          }
+          sourceSlotEl.style.opacity = "0.22";
+          ghostEl.style.visibility = "visible";
+          ghostEl.style.opacity = "1";
+        }
+      }
+
+      const { rect } = state;
+      const squareSize = rect.width / 8;
+      const ghostEl = dragGhostRef.current;
+      if (ghostEl) {
+        const x = e.clientX - rect.left - squareSize * 0.5;
+        const y = e.clientY - rect.top - squareSize * 0.5;
+        ghostEl.style.transform = `translate3d(${x}px, ${y}px, 0) scale(1.16)`;
+      }
+
+      const hoverEl = hoverRingRef.current;
+      if (hoverEl) {
+        const hoverSq = clientPointToSquare(
+          e.clientX,
+          e.clientY,
+          rect,
+          orientationRef.current
+        );
+        if (
+          hoverSq &&
+          hoverSq !== state.fromSq &&
+          legalTargetSetRef.current.has(hoverSq)
+        ) {
+          const vis = squareToVisual(hoverSq, orientationRef.current);
+          hoverEl.style.transform = `translate3d(${vis.col * 100}%, ${vis.row * 100}%, 0)`;
+          hoverEl.style.opacity = "1";
+        } else {
+          hoverEl.style.opacity = "0";
+        }
+      }
+    },
+    [hidePreviewArrow]
+  );
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      // Finalize right-click square highlight or arrow
+      const rState = rightDragRef.current;
+      if (rState && rState.pointerId === e.pointerId) {
+        rightDragRef.current = null;
+        hidePreviewArrow();
+
+        try {
+          boardRef.current?.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore if capture was already released
+        }
+
+        const endSq = clientPointToSquare(
+          e.clientX,
+          e.clientY,
+          rState.rect,
+          orientationRef.current
+        );
+        if (!endSq) return;
+
+        if (endSq === rState.startSq) {
+          // Toggle square highlight (same color removes; different color updates)
+          setHighlightedSquares((prev) => {
+            if (prev[rState.startSq] === rState.color) {
+              const next = { ...prev };
+              delete next[rState.startSq];
+              return next;
+            }
+            return { ...prev, [rState.startSq]: rState.color };
+          });
+        } else {
+          // Toggle arrow (same from/to/color removes; different color updates; else adds)
+          setDrawnArrows((prev) => {
+            const idx = prev.findIndex(
+              (a) => a.from === rState.startSq && a.to === endSq
+            );
+            if (idx >= 0) {
+              if (prev[idx].color === rState.color) {
+                return [...prev.slice(0, idx), ...prev.slice(idx + 1)];
+              }
+              const next = [...prev];
+              next[idx] = { from: rState.startSq, to: endSq, color: rState.color };
+              return next;
+            }
+            return [...prev, { from: rState.startSq, to: endSq, color: rState.color }];
+          });
+        }
+        return;
+      }
+
       const state = dragRef.current;
       if (!state || state.pointerId !== e.pointerId) return;
       dragRef.current = null;
@@ -447,11 +762,13 @@ export const Board2D: React.FC<Board2DProps> = ({
           dropSq !== state.fromSq &&
           legalTargetSetRef.current.has(dropSq)
         ) {
-          lastDropMoveRef.current = {
-            from: state.fromSq,
-            to: dropSq,
-            time: performance.now(),
-          };
+          if (interactiveRef.current) {
+            lastDropMoveRef.current = {
+              from: state.fromSq,
+              to: dropSq,
+              time: performance.now(),
+            };
+          }
           onMoveDropRef.current(state.fromSq, dropSq);
         }
         return;
@@ -470,17 +787,23 @@ export const Board2D: React.FC<Board2DProps> = ({
         }
       }
     },
-    [cleanupDragVisuals]
+    [cleanupDragVisuals, hidePreviewArrow]
   );
 
   const handlePointerCancel = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      const rState = rightDragRef.current;
+      if (rState && rState.pointerId === e.pointerId) {
+        rightDragRef.current = null;
+        hidePreviewArrow();
+      }
+
       const state = dragRef.current;
       if (!state || state.pointerId !== e.pointerId) return;
       dragRef.current = null;
       cleanupDragVisuals(state);
     },
-    [cleanupDragVisuals]
+    [cleanupDragVisuals, hidePreviewArrow]
   );
 
   // Determine whether a legal target is a capture (including en passant!)
@@ -488,14 +811,37 @@ export const Board2D: React.FC<Board2DProps> = ({
 
   const lastFromVis = lastMove ? squareToVisual(lastMove.from, orientation) : null;
   const lastToVis = lastMove ? squareToVisual(lastMove.to, orientation) : null;
+  const premoveFromVis = premove ? squareToVisual(premove.from, orientation) : null;
+  const premoveToVis = premove ? squareToVisual(premove.to, orientation) : null;
   const selectedVis = selectedSquare ? squareToVisual(selectedSquare, orientation) : null;
   const checkVis = checkSquare ? squareToVisual(checkSquare, orientation) : null;
+
+  const highlightedSquareEntries = useMemo(
+    () =>
+      Object.entries(highlightedSquares).map(([sq, color]) => ({
+        square: sq as Square,
+        color,
+        vis: squareToVisual(sq as Square, orientation),
+      })),
+    [highlightedSquares, orientation]
+  );
+
+  const arrowPaths = useMemo(
+    () =>
+      drawnArrows.map((arrow) => ({
+        key: `${arrow.from}-${arrow.to}`,
+        color: arrow.color,
+        d: buildSvgArrowPath(arrow.from, arrow.to, orientation),
+      })),
+    [drawnArrows, orientation]
+  );
 
   return (
     <div
       ref={boardRef}
       role="application"
       aria-label="2D Chessboard"
+      onContextMenu={(e) => e.preventDefault()}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -508,7 +854,7 @@ export const Board2D: React.FC<Board2DProps> = ({
         borderColor: palette.borderColor,
       }}
       className={`relative aspect-square w-full overflow-hidden rounded-[6px] border select-none shadow-lg ${
-        interactive ? "cursor-pointer" : "cursor-default"
+        canControlBoard ? "cursor-pointer" : "cursor-default"
       }`}
     >
       {/* Layer 1: Memoized 64-square static checkerboard & corner coordinates */}
@@ -518,7 +864,7 @@ export const Board2D: React.FC<Board2DProps> = ({
         darkSquare={palette.darkSquare}
       />
 
-      {/* Layer 2: Last-move, selected, and King-in-check square highlights */}
+      {/* Layer 2: Last-move, premove, right-click square highlights, selected, and King-in-check */}
       <div className="pointer-events-none absolute inset-0 z-10">
         {lastFromVis && (
           <div
@@ -540,6 +886,35 @@ export const Board2D: React.FC<Board2DProps> = ({
             }}
           />
         )}
+        {premoveFromVis && (
+          <div
+            className="absolute top-0 left-0 h-[12.5%] w-[12.5%]"
+            style={{
+              transform: `translate3d(${premoveFromVis.col * 100}%, ${premoveFromVis.row * 100}%, 0)`,
+              backgroundColor: "rgba(224, 72, 72, 0.44)",
+            }}
+          />
+        )}
+        {premoveToVis && (
+          <div
+            className="absolute top-0 left-0 h-[12.5%] w-[12.5%]"
+            style={{
+              transform: `translate3d(${premoveToVis.col * 100}%, ${premoveToVis.row * 100}%, 0)`,
+              backgroundColor: "rgba(224, 72, 72, 0.44)",
+            }}
+          />
+        )}
+        {highlightedSquareEntries.map((entry) => (
+          <div
+            key={entry.square}
+            className="absolute top-0 left-0 h-[12.5%] w-[12.5%]"
+            style={{
+              transform: `translate3d(${entry.vis.col * 100}%, ${entry.vis.row * 100}%, 0)`,
+              backgroundColor: entry.color,
+              opacity: 0.62,
+            }}
+          />
+        ))}
         {selectedVis && (
           <div
             className="absolute top-0 left-0 h-[12.5%] w-[12.5%]"
@@ -652,7 +1027,20 @@ export const Board2D: React.FC<Board2DProps> = ({
         />
       </div>
 
-      {/* Layer 5: Dedicated zero-setState floating drag-ghost piece */}
+      {/* Layer 5: Crisp Chess.com SVG arrow overlay (committed + live zero-setState preview) */}
+      <svg
+        viewBox="0 0 800 800"
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-[35] h-full w-full"
+        style={{ opacity: 0.82 }}
+      >
+        {arrowPaths.map((arrow) => (
+          <path key={arrow.key} d={arrow.d} fill={arrow.color} />
+        ))}
+        <path ref={previewArrowPathRef} style={{ display: "none" }} />
+      </svg>
+
+      {/* Layer 6: Dedicated zero-setState floating drag-ghost piece */}
       <div
         ref={dragGhostRef}
         className="pointer-events-none absolute top-0 left-0 z-40 h-[12.5%] w-[12.5%] p-[5%]"

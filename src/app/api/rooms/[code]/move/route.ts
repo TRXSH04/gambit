@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { notifyRoomUpdated } from "@/lib/roomBroadcaster";
 import { RoomError, applyRoomMove } from "@/lib/roomStore";
 import type { RoomMoveRequest } from "@/types/room";
 
@@ -26,6 +27,8 @@ export async function POST(
       promotion: body.promotion,
       preferredKillId: body.preferredKillId,
     });
+
+    notifyRoomUpdated(result.room);
 
     return NextResponse.json(result, {
       headers: { "Cache-Control": "no-store" },

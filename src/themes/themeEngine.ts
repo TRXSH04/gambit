@@ -17,7 +17,20 @@ export const NEUTRAL_GLASS_THEME: ThemeDefinition = {
 };
 
 const STORAGE_THEME_KEY = "gambit.theme";
+const STORAGE_THEME_VARS_KEY = "gambit.theme.vars";
 const STORAGE_FAVORITES_KEY = "gambit.theme.favorites";
+
+export interface ThemeVarsSnapshot {
+  name: string;
+  isLight: boolean;
+  bgColor: string;
+  subAltColor: string;
+  mainColor: string;
+  subColor: string;
+  textColor: string;
+  errorColor: string;
+  caretColor: string;
+}
 
 export const ALL_THEMES: ThemeDefinition[] = (rawThemes as ThemeDefinition[]).length > 0
   ? (rawThemes as ThemeDefinition[])
@@ -412,11 +425,32 @@ export function loadSavedThemeName(): string {
   return NEUTRAL_GLASS_THEME.name;
 }
 
+export function saveThemeVarsSnapshot(theme: ThemeDefinition): void {
+  if (!canUseStorage()) return;
+  try {
+    const snapshot: ThemeVarsSnapshot = {
+      name: theme.name,
+      isLight: Boolean(theme.isLight),
+      bgColor: theme.bgColor,
+      subAltColor: theme.subAltColor,
+      mainColor: theme.mainColor,
+      subColor: theme.subColor,
+      textColor: theme.textColor,
+      errorColor: theme.errorColor,
+      caretColor: theme.caretColor ?? theme.mainColor,
+    };
+    window.localStorage.setItem(STORAGE_THEME_VARS_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Ignore storage quota/access errors
+  }
+}
+
 export function saveThemeName(name: string): void {
   if (!canUseStorage()) return;
   try {
     const validName = THEME_BY_NAME.has(name) ? name : NEUTRAL_GLASS_THEME.name;
     window.localStorage.setItem(STORAGE_THEME_KEY, validName);
+    saveThemeVarsSnapshot(getThemeByName(validName));
   } catch {
     // Ignore storage quota/access errors
   }

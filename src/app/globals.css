@@ -1,0 +1,231 @@
+@import "tailwindcss";
+
+:root {
+  --bg-color: #131416;
+  --sub-alt-color: #1c1e22;
+  --main-color: #d4d7de;
+  --sub-color: #7c828d;
+  --text-color: #eceef2;
+  --error-color: #cf6679;
+  --caret-color: #d4d7de;
+  --font-sans: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-color);
+    color: var(--text-color);
+    font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    min-height: 100vh;
+    transition: background-color 160ms ease, color 160ms ease;
+  }
+
+  * {
+    border-color: color-mix(in srgb, var(--sub-color) 14%, transparent);
+  }
+
+  button:not(:disabled),
+  [role="button"],
+  select,
+  a[href] {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+.font-mono-num {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* mtdb frosted glass surfaces — static cards/modals only (never animated overlays) */
+.surface-card {
+  background-color: color-mix(in srgb, var(--sub-alt-color) 84%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sub-color) 14%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.45);
+}
+
+.surface-nested {
+  background-color: color-mix(in srgb, var(--bg-color) 52%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sub-color) 11%, transparent);
+}
+
+.surface-elevated {
+  background-color: color-mix(in srgb, var(--sub-alt-color) 94%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sub-color) 20%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.55);
+}
+
+[data-theme-mode="light"] .surface-card {
+  box-shadow: 0 10px 28px -14px rgba(0, 0, 0, 0.14);
+}
+
+[data-theme-mode="light"] .surface-elevated {
+  box-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.22);
+}
+
+.text-main {
+  color: var(--main-color);
+}
+
+.text-sub {
+  color: var(--sub-color);
+}
+
+.text-err {
+  color: var(--error-color);
+}
+
+.bg-main {
+  background-color: var(--main-color);
+  color: var(--bg-color);
+}
+
+.bg-sub-alt {
+  background-color: var(--sub-alt-color);
+}
+
+.pill-btn {
+  border-radius: 9999px;
+  transition: transform 120ms ease, background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.pill-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--sub-color) 26%, transparent);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--sub-color) 46%, transparent);
+}
+
+/* GPU-composited (transform/opacity only, zero blur) HUD cutscene keyframes */
+@keyframes gambit-feed-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes gambit-hitmarker-pop {
+  0% {
+    opacity: 0;
+    transform: scale(1.65);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+}
+
+@keyframes gambit-flash-fade {
+  0% {
+    opacity: var(--flash-peak, 0.85);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes gambit-scope-snap {
+  0% {
+    opacity: 0;
+    transform: scale(1.18);
+  }
+  15% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  80% {
+    opacity: 0.95;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@keyframes gambit-speed-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.88;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes gambit-modal-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.anim-feed-in {
+  animation: gambit-feed-in 190ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.anim-hitmarker {
+  animation: gambit-hitmarker-pop var(--cue-ms, 240ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.anim-flash {
+  animation: gambit-flash-fade var(--cue-ms, 280ms) ease-out forwards;
+}
+
+.anim-scope {
+  animation: gambit-scope-snap var(--cue-ms, 320ms) ease-out forwards;
+}
+
+.anim-speed-lines {
+  animation: gambit-speed-pulse 260ms linear infinite;
+}
+
+.anim-modal-in {
+  animation: gambit-modal-in 150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

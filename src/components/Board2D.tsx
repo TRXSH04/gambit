@@ -56,16 +56,40 @@ interface DrawnArrow {
   color: string;
 }
 
-function getAnnotationColor(e: {
-  shiftKey: boolean;
-  ctrlKey: boolean;
-  metaKey: boolean;
-  altKey: boolean;
-}): string {
+function getAnnotationColor(
+  e: {
+    shiftKey: boolean;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    altKey: boolean;
+  },
+  trigger: "right" | "modifier" = "right"
+): string {
+  if (trigger === "modifier") {
+    if (e.ctrlKey || e.metaKey) return ARROW_COLOR_CTRL;
+    if (e.altKey) return ARROW_COLOR_SHIFT;
+    return ARROW_COLOR_DEFAULT;
+  }
   if (e.ctrlKey || e.metaKey) return ARROW_COLOR_CTRL;
   if (e.shiftKey) return ARROW_COLOR_SHIFT;
   if (e.altKey) return ARROW_COLOR_ALT;
   return ARROW_COLOR_DEFAULT;
+}
+
+function clientPointToSquareClamped(
+  clientX: number,
+  clientY: number,
+  rect: DOMRect,
+  orientation: PieceColor
+): Square | null {
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const relX = Math.max(0, Math.min(rect.width - 0.001, clientX - rect.left));
+  const relY = Math.max(0, Math.min(rect.height - 0.001, clientY - rect.top));
+  const col = Math.min(7, Math.max(0, Math.floor((relX / rect.width) * 8)));
+  const row = Math.min(7, Math.max(0, Math.floor((relY / rect.height) * 8)));
+  const fileIdx = orientation === "w" ? col : 7 - col;
+  const rankIdx = orientation === "w" ? 7 - row : row;
+  return `${FILES[fileIdx]}${RANKS[rankIdx]}` as Square;
 }
 
 /**
@@ -284,11 +308,10 @@ interface ActiveDragState {
 }
 
 interface RightDragState {
-  pointerId: number;
   startSq: Square;
   lastSq: Square | null;
   color: string;
-  rect: DOMRect;
+  trigger: "right" | "modifier";
 }
 
 export const Board2D: React.FC<Board2DProps> = ({
@@ -363,6 +386,7 @@ export const Board2D: React.FC<Board2DProps> = ({
 
   const dragRef = useRef<ActiveDragState | null>(null);
   const rightDragRef = useRef<RightDragState | null>(null);
+  const arrowListenersCleanupRef = useRef<(() => void) | null>(null);
   const lastDropMoveRef = useRef<{ from: Square; to: Square; time: number } | null>(null);
   const lastAnimatedMoveKeyRef = useRef<string | null>(
     lastMove ? `${lastMove.from}-${lastMove.to}-${fen}` : null
@@ -375,6 +399,91 @@ export const Board2D: React.FC<Board2DProps> = ({
       pathEl.setAttribute("d", "");
     }
   }, []);
+
+  const detachArrowListeners = useCallback(() => {
+    if (arrowListenersCleanupRef.current) {
+      arrowListenersCleanupRef.current();
+      arrowListenersCleanupRef.current = null;
+    }
+  }, []);
+
+  const commitArrowDrag = useCallback(
+    (endSq: Square | null) => {
+      const rState = rightDragRef.current;
+      if (!rState) return;
+      rightDragRef.current = null;
+      detachArrowListeners();
+      hidePreviewArrow();
+
+      const targetSq = endSq ?? rState.lastSq;
+      if (!targetSq) return;
+
+      if (targetSq === rState.startSq) {
+        // Toggle square highlight (same color removes; different color updates)
+        setHighlightedSquares((prev) => {
+          if (prev[rState.startSq] === rState.color) {
+            const next = { ...prev };
+            delete next[rState.startSq];
+            return next;
+          }
+          return { ...prev, [rState.startSq]: rState.color };
+        });
+      } else {
+        // Toggle arrow (same from/to/color removes; different color updates; else adds)
+        setDrawnArrows((prev) => {
+          const idx = prev.findIndex(
+            (a) => a.from === rState.startSq && a.to === targetSq
+          );
+          if (idx >= 0) {
+            if (prev[idx].color === rState.color) {
+              return [...prev.slice(0, idx), ...prev.slice(idx + 1)];
+            }
+            const next = [...prev];
+            next[idx] = { from: rState.startSq, to: targetSq, color: rState.color };
+            return next;
+          }
+          return [...prev, { from: rState.startSq, to: targetSq, color: rState.color }];
+        });
+      }
+    },
+    [detachArrowListeners, hidePreviewArrow]
+  );
+
+  const updatePreviewForPoint = useCallback(
+    (clientX: number, clientY: number) => {
+      const rState = rightDragRef.current;
+      const boardEl = boardRef.current;
+      if (!rState || !boardEl) return;
+
+      const rect = boardEl.getBoundingClientRect();
+      const curSq = clientPointToSquareClamped(
+        clientX,
+        clientY,
+        rect,
+        orientationRef.current
+      );
+      if (curSq === rState.lastSq) return;
+      rState.lastSq = curSq;
+
+      const pathEl = previewArrowPathRef.current;
+      if (pathEl) {
+        if (curSq && curSq !== rState.startSq) {
+          const d = buildSvgArrowPath(
+            rState.startSq,
+            curSq,
+            orientationRef.current
+          );
+          pathEl.setAttribute("d", d);
+          pathEl.setAttribute("fill", rState.color);
+          pathEl.style.opacity = "0.58";
+          pathEl.style.display = "";
+        } else {
+          hidePreviewArrow();
+        }
+      }
+    },
+    [hidePreviewArrow]
+  );
 
   const clearAnnotations = useCallback(() => {
     if (!hasAnnotationsRef.current) return;
@@ -404,8 +513,17 @@ export const Board2D: React.FC<Board2DProps> = ({
     setDrawnArrows([]);
     setHighlightedSquares({});
     rightDragRef.current = null;
+    detachArrowListeners();
     hidePreviewArrow();
-  }, [fen, hidePreviewArrow]);
+  }, [fen, detachArrowListeners, hidePreviewArrow]);
+
+  // Ensure window arrow-drag listeners are removed on unmount
+  useEffect(() => {
+    return () => {
+      rightDragRef.current = null;
+      detachArrowListeners();
+    };
+  }, [detachArrowListeners]);
 
   // Cancel any active drag cleanly if board control or position changes mid-drag
   const canControlBoard = interactive || canPremove;
@@ -416,9 +534,10 @@ export const Board2D: React.FC<Board2DProps> = ({
     }
     if (rightDragRef.current) {
       rightDragRef.current = null;
+      detachArrowListeners();
       hidePreviewArrow();
     }
-  }, [canControlBoard, fen, orientation, cleanupDragVisuals, hidePreviewArrow]);
+  }, [canControlBoard, fen, orientation, cleanupDragVisuals, detachArrowListeners, hidePreviewArrow]);
 
   // Smooth GPU transform glide (~135ms) on non-drag moves (taps, opponent moves, bot replies)
   useLayoutEffect(() => {
@@ -503,8 +622,10 @@ export const Board2D: React.FC<Board2DProps> = ({
       const boardEl = boardRef.current;
       if (!boardEl) return;
 
-      // Right-click hold & drag: Chess.com arrows, square highlights, & premove cancellation
-      if (e.button === 2) {
+      // Right-click OR modifier + left-drag (touchpad friendly): arrows, square highlights, & premove cancel
+      const hasModifier = e.shiftKey || e.altKey || e.ctrlKey || e.metaKey;
+      const isArrowDrag = e.button === 2 || (e.button === 0 && hasModifier);
+      if (isArrowDrag) {
         e.preventDefault();
         onCancelPremoveRef.current?.();
 
@@ -517,20 +638,55 @@ export const Board2D: React.FC<Board2DProps> = ({
         );
         if (!startSq) return;
 
-        try {
-          boardEl.setPointerCapture(e.pointerId);
-        } catch {
-          // Safe fallback if pointer capture is unavailable
-        }
-
+        const trigger: "right" | "modifier" = e.button === 2 ? "right" : "modifier";
+        detachArrowListeners();
         rightDragRef.current = {
-          pointerId: e.pointerId,
           startSq,
           lastSq: startSq,
-          color: getAnnotationColor(e),
-          rect,
+          color: getAnnotationColor(e, trigger),
+          trigger,
         };
         hidePreviewArrow();
+
+        // Track on window WITHOUT setPointerCapture so Windows Precision Touchpads
+        // (secondary click drop / 2-finger slide) keep updating smoothly everywhere.
+        const onWinMove = (ev: PointerEvent) => {
+          if (!rightDragRef.current) return;
+          updatePreviewForPoint(ev.clientX, ev.clientY);
+        };
+        const onWinUp = (ev: PointerEvent | MouseEvent) => {
+          const rState = rightDragRef.current;
+          if (!rState) return;
+          const expectedButton = rState.trigger === "right" ? 2 : 0;
+          if (ev.button !== expectedButton && ev.type === "mouseup") return;
+          const el = boardRef.current;
+          const endSq = el
+            ? clientPointToSquareClamped(
+                ev.clientX,
+                ev.clientY,
+                el.getBoundingClientRect(),
+                orientationRef.current
+              )
+            : rState.lastSq;
+          commitArrowDrag(endSq);
+        };
+        const onWinBlur = () => {
+          if (!rightDragRef.current) return;
+          rightDragRef.current = null;
+          detachArrowListeners();
+          hidePreviewArrow();
+        };
+
+        window.addEventListener("pointermove", onWinMove);
+        window.addEventListener("pointerup", onWinUp);
+        window.addEventListener("mouseup", onWinUp);
+        window.addEventListener("blur", onWinBlur);
+        arrowListenersCleanupRef.current = () => {
+          window.removeEventListener("pointermove", onWinMove);
+          window.removeEventListener("pointerup", onWinUp);
+          window.removeEventListener("mouseup", onWinUp);
+          window.removeEventListener("blur", onWinBlur);
+        };
         return;
       }
 
@@ -589,39 +745,15 @@ export const Board2D: React.FC<Board2DProps> = ({
         sourceSlotEl: isControllablePiece ? pieceSlotMapRef.current.get(sq) ?? null : null,
       };
     },
-    [clearAnnotations, hidePreviewArrow]
+    [clearAnnotations, commitArrowDrag, detachArrowListeners, hidePreviewArrow, updatePreviewForPoint]
   );
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      // Live zero-setState preview arrow while holding right-click
-      const rState = rightDragRef.current;
-      if (rState && rState.pointerId === e.pointerId) {
-        const curSq = clientPointToSquare(
-          e.clientX,
-          e.clientY,
-          rState.rect,
-          orientationRef.current
-        );
-        if (curSq === rState.lastSq) return;
-        rState.lastSq = curSq;
-
-        const pathEl = previewArrowPathRef.current;
-        if (pathEl) {
-          if (curSq && curSq !== rState.startSq) {
-            const d = buildSvgArrowPath(
-              rState.startSq,
-              curSq,
-              orientationRef.current
-            );
-            pathEl.setAttribute("d", d);
-            pathEl.setAttribute("fill", rState.color);
-            pathEl.style.opacity = "0.58";
-            pathEl.style.display = "";
-          } else {
-            hidePreviewArrow();
-          }
-        }
+      // Live zero-setState preview arrow while holding right-click or modifier+drag
+      // (deliberately NOT gated by pointerId so multi-finger touchpad slides stay smooth)
+      if (rightDragRef.current) {
+        updatePreviewForPoint(e.clientX, e.clientY);
         return;
       }
 
@@ -684,58 +816,23 @@ export const Board2D: React.FC<Board2DProps> = ({
         }
       }
     },
-    [hidePreviewArrow]
+    [updatePreviewForPoint]
   );
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      // Finalize right-click square highlight or arrow
-      const rState = rightDragRef.current;
-      if (rState && rState.pointerId === e.pointerId) {
-        rightDragRef.current = null;
-        hidePreviewArrow();
-
-        try {
-          boardRef.current?.releasePointerCapture(e.pointerId);
-        } catch {
-          // Ignore if capture was already released
-        }
-
-        const endSq = clientPointToSquare(
-          e.clientX,
-          e.clientY,
-          rState.rect,
-          orientationRef.current
-        );
-        if (!endSq) return;
-
-        if (endSq === rState.startSq) {
-          // Toggle square highlight (same color removes; different color updates)
-          setHighlightedSquares((prev) => {
-            if (prev[rState.startSq] === rState.color) {
-              const next = { ...prev };
-              delete next[rState.startSq];
-              return next;
-            }
-            return { ...prev, [rState.startSq]: rState.color };
-          });
-        } else {
-          // Toggle arrow (same from/to/color removes; different color updates; else adds)
-          setDrawnArrows((prev) => {
-            const idx = prev.findIndex(
-              (a) => a.from === rState.startSq && a.to === endSq
-            );
-            if (idx >= 0) {
-              if (prev[idx].color === rState.color) {
-                return [...prev.slice(0, idx), ...prev.slice(idx + 1)];
-              }
-              const next = [...prev];
-              next[idx] = { from: rState.startSq, to: endSq, color: rState.color };
-              return next;
-            }
-            return [...prev, { from: rState.startSq, to: endSq, color: rState.color }];
-          });
-        }
+      // Finalize right-click or modifier+drag square highlight or arrow
+      if (rightDragRef.current) {
+        const boardEl = boardRef.current;
+        const endSq = boardEl
+          ? clientPointToSquareClamped(
+              e.clientX,
+              e.clientY,
+              boardEl.getBoundingClientRect(),
+              orientationRef.current
+            )
+          : rightDragRef.current.lastSq;
+        commitArrowDrag(endSq);
         return;
       }
 
@@ -787,23 +884,18 @@ export const Board2D: React.FC<Board2DProps> = ({
         }
       }
     },
-    [cleanupDragVisuals, hidePreviewArrow]
+    [cleanupDragVisuals, commitArrowDrag]
   );
 
   const handlePointerCancel = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      const rState = rightDragRef.current;
-      if (rState && rState.pointerId === e.pointerId) {
-        rightDragRef.current = null;
-        hidePreviewArrow();
-      }
-
+      // Never cancel rightDragRef on lostpointercapture / pointercancel (touchpad drops capture)
       const state = dragRef.current;
       if (!state || state.pointerId !== e.pointerId) return;
       dragRef.current = null;
       cleanupDragVisuals(state);
     },
-    [cleanupDragVisuals, hidePreviewArrow]
+    [cleanupDragVisuals]
   );
 
   // Determine whether a legal target is a capture (including en passant!)

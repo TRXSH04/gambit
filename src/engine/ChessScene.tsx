@@ -94,12 +94,20 @@ interface DrawnArrow3D {
   color: string;
 }
 
-function getAnnotationColor3D(e: {
-  shiftKey: boolean;
-  ctrlKey: boolean;
-  metaKey: boolean;
-  altKey: boolean;
-}): string {
+function getAnnotationColor3D(
+  e: {
+    shiftKey: boolean;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    altKey: boolean;
+  },
+  trigger: "right" | "modifier" = "right"
+): string {
+  if (trigger === "modifier") {
+    if (e.ctrlKey || e.metaKey) return ARROW_COLOR_CTRL;
+    if (e.altKey) return ARROW_COLOR_SHIFT;
+    return ARROW_COLOR_DEFAULT;
+  }
   if (e.ctrlKey || e.metaKey) return ARROW_COLOR_CTRL;
   if (e.shiftKey) return ARROW_COLOR_SHIFT;
   if (e.altKey) return ARROW_COLOR_ALT;
@@ -1154,10 +1162,25 @@ function ChessSceneInner({
     startSq: Square;
     lastSq: Square | null;
     color: string;
+    trigger: "right" | "modifier";
   } | null>(null);
+  const arrowListenersCleanupRef = useRef<(() => void) | null>(null);
 
   const onCancelPremoveRef = useRef(onCancelPremove);
   onCancelPremoveRef.current = onCancelPremove;
+
+  const detachArrowListeners = useCallback(() => {
+    if (arrowListenersCleanupRef.current) {
+      arrowListenersCleanupRef.current();
+      arrowListenersCleanupRef.current = null;
+    }
+  }, []);
+
+  const restoreControls = useCallback(() => {
+    if (controlsRef.current) {
+      controlsRef.current.enabled = true;
+    }
+  }, [controlsRef]);
 
   const clearPreviewArrow = useCallback(() => {
     const mesh = previewArrowMeshRef.current;
@@ -1206,28 +1229,71 @@ function ChessSceneInner({
     invalidate();
   }, [invalidate]);
 
+  const commitAnnotationDrag = useCallback(
+    (endSq: Square | null) => {
+      const rState = rightDragRef.current;
+      if (!rState) return;
+      rightDragRef.current = null;
+      detachArrowListeners();
+      clearPreviewArrow();
+      restoreControls();
+
+      const targetSq = endSq ?? rState.lastSq;
+      if (!targetSq) return;
+
+      if (targetSq === rState.startSq) {
+        setHighlightedSquares((prev) => {
+          if (prev[rState.startSq] === rState.color) {
+            const next = { ...prev };
+            delete next[rState.startSq];
+            return next;
+          }
+          return { ...prev, [rState.startSq]: rState.color };
+        });
+      } else {
+        setDrawnArrows((prev) => {
+          const idx = prev.findIndex(
+            (a) => a.from === rState.startSq && a.to === targetSq
+          );
+          if (idx >= 0) {
+            if (prev[idx].color === rState.color) {
+              return [...prev.slice(0, idx), ...prev.slice(idx + 1)];
+            }
+            const next = [...prev];
+            next[idx] = { from: rState.startSq, to: targetSq, color: rState.color };
+            return next;
+          }
+          return [...prev, { from: rState.startSq, to: targetSq, color: rState.color }];
+        });
+      }
+      invalidate();
+    },
+    [clearPreviewArrow, detachArrowListeners, invalidate, restoreControls]
+  );
+
   // Clear 3D arrows & square highlights on move (FEN change) or cutscene start
   useEffect(() => {
     setDrawnArrows([]);
     setHighlightedSquares({});
-    rightDragRef.current = null;
+    if (rightDragRef.current) {
+      rightDragRef.current = null;
+      detachArrowListeners();
+      restoreControls();
+    }
     clearPreviewArrow();
-  }, [fen, activeCutscene, clearPreviewArrow]);
+  }, [fen, activeCutscene, clearPreviewArrow, detachArrowListeners, restoreControls]);
 
-  // Clean up preview arrow if user releases right-click outside the 8x8 board hit-plane or on unmount
+  // Clean up preview arrow & listeners on unmount
   useEffect(() => {
-    const handleWindowPointerUp = (e: PointerEvent) => {
-      if (e.button === 2 && rightDragRef.current) {
-        rightDragRef.current = null;
-        clearPreviewArrow();
-      }
-    };
-    window.addEventListener("pointerup", handleWindowPointerUp);
     return () => {
-      window.removeEventListener("pointerup", handleWindowPointerUp);
+      if (rightDragRef.current) {
+        rightDragRef.current = null;
+        restoreControls();
+      }
+      detachArrowListeners();
       clearPreviewArrow();
     };
-  }, [clearPreviewArrow]);
+  }, [clearPreviewArrow, detachArrowListeners, restoreControls]);
 
   // Reset pointer cursor on interactive/premove toggle or unmount
   const canControlBoard = interactive || canPremove;
@@ -1387,30 +1453,77 @@ function ChessSceneInner({
     }
   });
 
-  // Board hit-plane raycasting (click-to-move, premove input, & Chess.com right-click arrows/highlights)
+  // Board hit-plane raycasting (click-to-move, premove input, & Chess.com right-click / modifier+drag arrows)
   const handlePointerDown = useCallback(
     (e: ThreeEvent<PointerEvent>) => {
       if (activeCutscene) return;
 
-      if (e.nativeEvent.button === 2) {
+      const ne = e.nativeEvent;
+      const hasModifier = ne.shiftKey || ne.altKey || ne.ctrlKey || ne.metaKey;
+      const isArrowDrag = ne.button === 2 || (ne.button === 0 && hasModifier);
+      if (isArrowDrag) {
         e.stopPropagation();
+        ne.preventDefault?.();
         onCancelPremoveRef.current?.();
         const sq = worldToSquare(e.point.x, e.point.z);
         if (!sq) return;
+
+        const trigger: "right" | "modifier" = ne.button === 2 ? "right" : "modifier";
+        detachArrowListeners();
         rightDragRef.current = {
           startSq: sq,
           lastSq: sq,
-          color: getAnnotationColor3D(e.nativeEvent),
+          color: getAnnotationColor3D(ne, trigger),
+          trigger,
         };
         clearPreviewArrow();
+
+        // Pause OrbitControls while drawing an arrow so touchpad drag never spins the board
+        cameraRig.cancelTransition();
+        if (controlsRef.current) {
+          controlsRef.current.enabled = false;
+        }
+
+        const onWinUp = (ev: PointerEvent | MouseEvent) => {
+          const rState = rightDragRef.current;
+          if (!rState) return;
+          const expectedButton = rState.trigger === "right" ? 2 : 0;
+          if (ev.button !== expectedButton && ev.type === "mouseup") return;
+          commitAnnotationDrag(rState.lastSq);
+        };
+        const onWinBlur = () => {
+          if (!rightDragRef.current) return;
+          rightDragRef.current = null;
+          detachArrowListeners();
+          clearPreviewArrow();
+          restoreControls();
+        };
+
+        window.addEventListener("pointerup", onWinUp);
+        window.addEventListener("mouseup", onWinUp);
+        window.addEventListener("blur", onWinBlur);
+        arrowListenersCleanupRef.current = () => {
+          window.removeEventListener("pointerup", onWinUp);
+          window.removeEventListener("mouseup", onWinUp);
+          window.removeEventListener("blur", onWinBlur);
+        };
         return;
       }
 
-      if (e.nativeEvent.button === 0) {
+      if (ne.button === 0) {
         clearAnnotations();
       }
     },
-    [activeCutscene, clearAnnotations, clearPreviewArrow]
+    [
+      activeCutscene,
+      cameraRig,
+      clearAnnotations,
+      clearPreviewArrow,
+      commitAnnotationDrag,
+      controlsRef,
+      detachArrowListeners,
+      restoreControls,
+    ]
   );
 
   const handlePointerMove = useCallback(
@@ -1461,42 +1574,12 @@ function ChessSceneInner({
   const handlePointerUp = useCallback(
     (e: ThreeEvent<PointerEvent>) => {
       const rState = rightDragRef.current;
-      if (e.nativeEvent.button !== 2 || !rState) return;
+      if (!rState) return;
       e.stopPropagation();
-      rightDragRef.current = null;
-      clearPreviewArrow();
-
       const endSq = worldToSquare(e.point.x, e.point.z);
-      if (!endSq) return;
-
-      if (endSq === rState.startSq) {
-        setHighlightedSquares((prev) => {
-          if (prev[rState.startSq] === rState.color) {
-            const next = { ...prev };
-            delete next[rState.startSq];
-            return next;
-          }
-          return { ...prev, [rState.startSq]: rState.color };
-        });
-      } else {
-        setDrawnArrows((prev) => {
-          const idx = prev.findIndex(
-            (a) => a.from === rState.startSq && a.to === endSq
-          );
-          if (idx >= 0) {
-            if (prev[idx].color === rState.color) {
-              return [...prev.slice(0, idx), ...prev.slice(idx + 1)];
-            }
-            const next = [...prev];
-            next[idx] = { from: rState.startSq, to: endSq, color: rState.color };
-            return next;
-          }
-          return [...prev, { from: rState.startSq, to: endSq, color: rState.color }];
-        });
-      }
-      invalidate();
+      commitAnnotationDrag(endSq);
     },
-    [clearPreviewArrow, invalidate]
+    [commitAnnotationDrag]
   );
 
   const handlePointerOut = useCallback(() => {
@@ -1509,6 +1592,14 @@ function ChessSceneInner({
   const handlePointerClick = useCallback(
     (e: ThreeEvent<MouseEvent>) => {
       if (e.nativeEvent.button !== 0) return;
+      if (
+        e.nativeEvent.shiftKey ||
+        e.nativeEvent.altKey ||
+        e.nativeEvent.ctrlKey ||
+        e.nativeEvent.metaKey
+      ) {
+        return;
+      }
       if (!canControlBoard || activeCutscene) return;
       // Ignore orbit drag releases
       if (e.delta > 6) return;

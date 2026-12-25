@@ -155,16 +155,22 @@ class ProceduralSoundEngine {
 
         const subShelf = ctx.createBiquadFilter();
         subShelf.type = "lowshelf";
-        subShelf.frequency.setValueAtTime(65, now);
+        subShelf.frequency.setValueAtTime(90, now);
 
         const presenceShelf = ctx.createBiquadFilter();
         presenceShelf.type = "highshelf";
-        presenceShelf.frequency.setValueAtTime(4500, now);
+        presenceShelf.frequency.setValueAtTime(2800, now);
 
         const shaper = ctx.createWaveShaper();
         shaper.oversample = "2x";
 
         const chaosMakeup = ctx.createGain();
+
+        // Warm low-pass after overdrive: kills shrill squeaks/aliasing while keeping thick boom
+        const chaosLPF = ctx.createBiquadFilter();
+        chaosLPF.type = "lowpass";
+        chaosLPF.frequency.setValueAtTime(1950, now);
+        chaosLPF.Q.setValueAtTime(0.7, now);
 
         // Parallel Procedural Stereo Arena Reverb
         const reverbSend = ctx.createGain();
@@ -178,21 +184,22 @@ class ProceduralSoundEngine {
 
         const reverbHPF = ctx.createBiquadFilter();
         reverbHPF.type = "highpass";
-        reverbHPF.frequency.setValueAtTime(95, now);
+        reverbHPF.frequency.setValueAtTime(48, now);
 
         const reverbLPF = ctx.createBiquadFilter();
         reverbLPF.type = "lowpass";
-        reverbLPF.frequency.setValueAtTime(6800, now);
+        reverbLPF.frequency.setValueAtTime(1850, now);
 
         // Wire Chaos DSP chain
         chaosInput.connect(subShelf);
         subShelf.connect(presenceShelf);
         presenceShelf.connect(shaper);
         shaper.connect(chaosMakeup);
-        chaosMakeup.connect(limiter);
+        chaosMakeup.connect(chaosLPF);
+        chaosLPF.connect(limiter);
 
         // Wire Arena Reverb send/return
-        chaosMakeup.connect(reverbSend);
+        chaosLPF.connect(reverbSend);
         reverbSend.connect(convolver);
         reverbDirectSend.connect(convolver);
         convolver.connect(reverbHPF);
@@ -363,11 +370,11 @@ class ProceduralSoundEngine {
 
     // Calm Bus stays polite (~0.42 in unhinged so capture #1 erupts +10 dB hotter!)
     const calmTarget = isUnhinged ? 0.42 : 0.66;
-    const chaosDrive = isUnhinged ? 1.58 : 1.02;
-    const subDb = isUnhinged ? 8.5 : 4.0;
-    const presDb = isUnhinged ? 3.5 : 2.0;
-    const makeupTarget = isUnhinged ? 1.28 : 0.96;
-    const wetTarget = isUnhinged ? 0.32 : 0.22;
+    const chaosDrive = isUnhinged ? 1.68 : 1.04;
+    const subDb = isUnhinged ? 11.5 : 6.0;
+    const presDb = isUnhinged ? -4.5 : -2.5;
+    const makeupTarget = isUnhinged ? 1.32 : 0.98;
+    const wetTarget = isUnhinged ? 0.34 : 0.22;
 
     this.shaper.curve = isUnhinged ? this.unhingedCurve : this.balancedCurve;
 

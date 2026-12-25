@@ -124,11 +124,33 @@
   background: color-mix(in srgb, var(--sub-color) 46%, transparent);
 }
 
-/* GPU-composited (transform/opacity only, zero blur) HUD cutscene keyframes */
+/* GPU-composited (transform/opacity/filter only, zero backdrop-filter) HUD cutscene keyframes */
+@keyframes gambit-letterbox-top {
+  0% {
+    transform: translate3d(0, -100%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes gambit-letterbox-bottom {
+  0% {
+    transform: translate3d(0, 100%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 @keyframes gambit-feed-in {
   0% {
     opacity: 0;
-    transform: translate3d(0, -14px, 0) scale(0.94);
+    transform: translate3d(0, -26px, 0) scale(1.14);
+  }
+  55% {
+    opacity: 1;
+    transform: translate3d(0, 3px, 0) scale(0.97);
   }
   100% {
     opacity: 1;
@@ -139,19 +161,34 @@
 @keyframes gambit-hitmarker-pop {
   0% {
     opacity: 0;
-    transform: scale(1.65);
+    transform: scale(1.95) rotate(-8deg);
   }
-  18% {
+  16% {
     opacity: 1;
-    transform: scale(0.94);
+    transform: scale(0.9) rotate(0deg);
   }
-  50% {
+  42% {
     opacity: 1;
-    transform: scale(1);
+    transform: scale(1.04) rotate(0deg);
   }
   100% {
     opacity: 0;
-    transform: scale(0.84);
+    transform: scale(0.8) rotate(0deg);
+  }
+}
+
+@keyframes gambit-hitmarker-ring {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.35);
+  }
+  60% {
+    opacity: 0.65;
+    transform: scale(1.55);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.15);
   }
 }
 
@@ -161,6 +198,171 @@
   }
   100% {
     opacity: 0;
+  }
+}
+
+@keyframes gambit-impact-frame {
+  0% {
+    opacity: 0.98;
+    transform: scale(1.03);
+  }
+  45% {
+    opacity: 0.94;
+    transform: scale(1);
+  }
+  72% {
+    opacity: 0.55;
+    transform: scale(1.01);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+@keyframes gambit-glitch-r {
+  0% {
+    opacity: var(--glitch-peak, 0.85);
+    transform: translate3d(calc(var(--glitch-px, 10px) * -1), -2px, 0) scale(1.01);
+  }
+  25% {
+    opacity: calc(var(--glitch-peak, 0.85) * 0.9);
+    transform: translate3d(calc(var(--glitch-px, 10px) * 0.75), 2px, 0);
+  }
+  55% {
+    opacity: calc(var(--glitch-peak, 0.85) * 0.7);
+    transform: translate3d(calc(var(--glitch-px, 10px) * -0.55), -1px, 0);
+  }
+  80% {
+    opacity: calc(var(--glitch-peak, 0.85) * 0.35);
+    transform: translate3d(calc(var(--glitch-px, 10px) * 0.3), 1px, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes gambit-glitch-c {
+  0% {
+    opacity: var(--glitch-peak, 0.85);
+    transform: translate3d(var(--glitch-px, 10px), 2px, 0) scale(1.01);
+  }
+  25% {
+    opacity: calc(var(--glitch-peak, 0.85) * 0.9);
+    transform: translate3d(calc(var(--glitch-px, 10px) * -0.75), -2px, 0);
+  }
+  55% {
+    opacity: calc(var(--glitch-peak, 0.85) * 0.7);
+    transform: translate3d(calc(var(--glitch-px, 10px) * 0.55), 1px, 0);
+  }
+  80% {
+    opacity: calc(var(--glitch-peak, 0.85) * 0.35);
+    transform: translate3d(calc(var(--glitch-px, 10px) * -0.3), -1px, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes gambit-glitch-scan {
+  0% {
+    opacity: var(--glitch-peak, 0.8);
+    transform: translate3d(0, -6px, 0);
+  }
+  35% {
+    opacity: calc(var(--glitch-peak, 0.8) * 0.75);
+    transform: translate3d(0, 4px, 0);
+  }
+  70% {
+    opacity: calc(var(--glitch-peak, 0.8) * 0.4);
+    transform: translate3d(0, -2px, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes gambit-callout-slam {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scale(2.35) rotate(-5deg);
+  }
+  12% {
+    opacity: 1;
+    transform: translate3d(0, 4px, 0) scale(0.92) rotate(1.5deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.04) rotate(-1.2deg);
+  }
+  28% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(-1deg);
+  }
+  80% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.02) rotate(-1deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -16px, 0) scale(1.12) rotate(0deg);
+  }
+}
+
+@keyframes gambit-stage-shake-a {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  12% {
+    transform: translate3d(calc(var(--shake-px, 10px) * -1), calc(var(--shake-px, 10px) * 0.75), 0) rotate(calc(var(--shake-rot, 0.9deg) * -1));
+  }
+  26% {
+    transform: translate3d(var(--shake-px, 10px), calc(var(--shake-px, 10px) * -0.7), 0) rotate(var(--shake-rot, 0.9deg));
+  }
+  42% {
+    transform: translate3d(calc(var(--shake-px, 10px) * -0.7), calc(var(--shake-px, 10px) * -0.45), 0) rotate(calc(var(--shake-rot, 0.9deg) * -0.6));
+  }
+  58% {
+    transform: translate3d(calc(var(--shake-px, 10px) * 0.55), calc(var(--shake-px, 10px) * 0.4), 0) rotate(calc(var(--shake-rot, 0.9deg) * 0.45));
+  }
+  74% {
+    transform: translate3d(calc(var(--shake-px, 10px) * -0.3), calc(var(--shake-px, 10px) * 0.2), 0) rotate(calc(var(--shake-rot, 0.9deg) * -0.25));
+  }
+  88% {
+    transform: translate3d(calc(var(--shake-px, 10px) * 0.15), calc(var(--shake-px, 10px) * -0.1), 0) rotate(0deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+}
+
+@keyframes gambit-stage-shake-b {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  12% {
+    transform: translate3d(var(--shake-px, 10px), calc(var(--shake-px, 10px) * -0.75), 0) rotate(var(--shake-rot, 0.9deg));
+  }
+  26% {
+    transform: translate3d(calc(var(--shake-px, 10px) * -1), calc(var(--shake-px, 10px) * 0.7), 0) rotate(calc(var(--shake-rot, 0.9deg) * -1));
+  }
+  42% {
+    transform: translate3d(calc(var(--shake-px, 10px) * 0.7), calc(var(--shake-px, 10px) * 0.45), 0) rotate(calc(var(--shake-rot, 0.9deg) * 0.6));
+  }
+  58% {
+    transform: translate3d(calc(var(--shake-px, 10px) * -0.55), calc(var(--shake-px, 10px) * -0.4), 0) rotate(calc(var(--shake-rot, 0.9deg) * -0.45));
+  }
+  74% {
+    transform: translate3d(calc(var(--shake-px, 10px) * 0.3), calc(var(--shake-px, 10px) * -0.2), 0) rotate(calc(var(--shake-rot, 0.9deg) * 0.25));
+  }
+  88% {
+    transform: translate3d(calc(var(--shake-px, 10px) * -0.15), calc(var(--shake-px, 10px) * 0.1), 0) rotate(0deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
   }
 }
 
@@ -206,24 +408,79 @@
   }
 }
 
+.anim-letterbox-top {
+  animation: gambit-letterbox-top 210ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform;
+}
+
+.anim-letterbox-bottom {
+  animation: gambit-letterbox-bottom 210ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform;
+}
+
 .anim-feed-in {
-  animation: gambit-feed-in 190ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: gambit-feed-in 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
 }
 
 .anim-hitmarker {
-  animation: gambit-hitmarker-pop var(--cue-ms, 240ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: gambit-hitmarker-pop var(--cue-ms, 260ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.anim-hitmarker-ring {
+  animation: gambit-hitmarker-ring var(--cue-ms, 260ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
 }
 
 .anim-flash {
   animation: gambit-flash-fade var(--cue-ms, 280ms) ease-out forwards;
+  will-change: opacity;
+}
+
+.anim-impact-frame {
+  animation: gambit-impact-frame var(--cue-ms, 120ms) steps(4, end) forwards;
+  will-change: transform, opacity;
+}
+
+.anim-glitch-r {
+  animation: gambit-glitch-r var(--cue-ms, 260ms) steps(5, end) forwards;
+  will-change: transform, opacity;
+}
+
+.anim-glitch-c {
+  animation: gambit-glitch-c var(--cue-ms, 260ms) steps(5, end) forwards;
+  will-change: transform, opacity;
+}
+
+.anim-glitch-scan {
+  animation: gambit-glitch-scan var(--cue-ms, 260ms) linear forwards;
+  will-change: transform, opacity;
+}
+
+.anim-callout-slam {
+  animation: gambit-callout-slam var(--cue-ms, 1050ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.anim-stage-shake-a {
+  animation: gambit-stage-shake-a var(--shake-ms, 320ms) cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  will-change: transform;
+}
+
+.anim-stage-shake-b {
+  animation: gambit-stage-shake-b var(--shake-ms, 320ms) cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  will-change: transform;
 }
 
 .anim-scope {
   animation: gambit-scope-snap var(--cue-ms, 320ms) ease-out forwards;
+  will-change: transform, opacity;
 }
 
 .anim-speed-lines {
   animation: gambit-speed-pulse 260ms linear infinite;
+  will-change: transform, opacity;
 }
 
 .anim-modal-in {

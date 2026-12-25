@@ -6,6 +6,7 @@ import * as THREE from "three";
 import type { Square } from "@/types/chess";
 import {
   KILL_CATALOG,
+  type CutsceneMood,
   type CutsceneRequest,
   type HudCueEvent,
   type KillAnimationContext,
@@ -23,6 +24,11 @@ export interface HiddenCutsceneSquares {
   extra: Square | null;
 }
 
+export interface CutsceneMoodTarget {
+  mood: CutsceneMood;
+  intensity: number;
+}
+
 export interface CutsceneDirectorProps {
   activeCutscene: CutsceneRequest | null;
   skipCutsceneNonce: number;
@@ -32,6 +38,7 @@ export interface CutsceneDirectorProps {
   whitePieceMat: THREE.MeshStandardMaterial;
   blackPieceMat: THREE.MeshStandardMaterial;
   hiddenSquaresRef: MutableRefObject<HiddenCutsceneSquares | null>;
+  moodTargetRef: MutableRefObject<CutsceneMoodTarget>;
   onCutsceneComplete: (cutsceneId: string) => void;
   onHudCue: (cue: HudCueEvent) => void;
   onPlaySfx: (cue: string, gain?: number) => void;
@@ -104,6 +111,7 @@ export function CutsceneDirector({
   whitePieceMat,
   blackPieceMat,
   hiddenSquaresRef,
+  moodTargetRef,
   onCutsceneComplete,
   onHudCue,
   onPlaySfx,
@@ -140,6 +148,8 @@ export function CutsceneDirector({
 
     vfxManager.reset();
     hiddenSquaresRef.current = null;
+    moodTargetRef.current.mood = "neutral";
+    moodTargetRef.current.intensity = 0;
 
     if (cameraRig.isCutsceneActive) {
       cameraRig.endCutscene(controlsRef.current);
@@ -180,6 +190,8 @@ export function CutsceneDirector({
 
     vfxManager.reset();
     disposeObjectTree(group);
+    moodTargetRef.current.mood = "neutral";
+    moodTargetRef.current.intensity = 0;
 
     const attackerStart = squareToWorld(activeCutscene.fromSquare);
     const victimStart = squareToWorld(activeCutscene.toSquare);
@@ -257,6 +269,18 @@ export function CutsceneDirector({
       camera: cameraRig.api,
       emitHud: (cue: HudCueEvent) => onHudCueRef.current(cue),
       playSfx: (cue: string, gain?: number) => onPlaySfxRef.current(cue, gain),
+      setMood: (mood: CutsceneMood, intensity = 1) => {
+        const safeIntensity = Number.isFinite(intensity)
+          ? THREE.MathUtils.clamp(intensity, 0, 1.5)
+          : 1;
+        if (mood === "neutral" || safeIntensity <= 0) {
+          moodTargetRef.current.mood = "neutral";
+          moodTargetRef.current.intensity = 0;
+        } else {
+          moodTargetRef.current.mood = mood;
+          moodTargetRef.current.intensity = safeIntensity;
+        }
+      },
       duration,
       state: {},
     };

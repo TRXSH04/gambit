@@ -40,6 +40,7 @@ import {
   DEFAULT_KILL_LOADOUT,
   KILL_CATALOG,
   formatKillFeedText,
+  type AudioIntensityMode,
   type CutsceneRequest,
   type HudCueEvent,
   type KillId,
@@ -288,6 +289,8 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
   }));
   const [volume, setVolume] = useState(0.75);
   const [muted, setMuted] = useState(false);
+  const [audioIntensity, setAudioIntensity] =
+    useState<AudioIntensityMode>("unhinged");
 
   // ---- Modals & Toast ----
   const [themeModalOpen, setThemeModalOpen] = useState(false);
@@ -309,7 +312,13 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     null
   );
   const [skipCutsceneNonce, setSkipCutsceneNonce] = useState(0);
-  const [lastHudCue, setLastHudCue] = useState<HudCueInstance | null>(null);
+  const [hudCues, setHudCues] = useState<HudCueInstance[]>([]);
+  const [stageShake, setStageShake] = useState<{
+    nonce: number;
+    intensity: number;
+    durationMs: number;
+  } | null>(null);
+  const stageShakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hudNonceRef = useRef(0);
   const playedCutsceneIdsRef = useRef<Set<string>>(new Set());
   const pendingResultOpenRef = useRef(false);
@@ -378,6 +387,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     setLoadout(loadKillLoadout());
     setVolume(soundEngine.getVolume());
     setMuted(soundEngine.isMuted());
+    setAudioIntensity(soundEngine.getIntensity());
     setPlayerName(getSavedPlayerName());
   }, []);
 
@@ -461,6 +471,22 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     setMuted(soundEngine.isMuted());
   }, []);
 
+  const handleChangeAudioIntensity = useCallback(
+    (next: AudioIntensityMode) => {
+      soundEngine.setIntensity(next);
+      setAudioIntensity(soundEngine.getIntensity());
+      soundEngine.playSfx("ui_tick", 0.55);
+    },
+    []
+  );
+
+  const handleToggleAudioIntensity = useCallback(() => {
+    const next = soundEngine.toggleIntensity();
+    setAudioIntensity(next);
+    soundEngine.playSfx("ui_tick", 0.55);
+    showToast(`Audio Impact: ${next === "unhinged" ? "Unhinged" : "Balanced"}`);
+  }, [showToast]);
+
   const handleChangePlayerName = useCallback((name: string) => {
     setPlayerName(name);
     savePlayerName(name);
@@ -473,7 +499,40 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
 
   const handleHudCue = useCallback((cue: HudCueEvent) => {
     hudNonceRef.current += 1;
-    setLastHudCue({ nonce: hudNonceRef.current, cue });
+    const nonce = hudNonceRef.current;
+    if (cue.type === "screen_shake") {
+      const intensity = Math.max(0.2, Math.min(1.4, cue.intensity ?? 0.85));
+      const durationMs = Math.max(120, Math.min(900, cue.durationMs ?? 340));
+      setStageShake({ nonce, intensity, durationMs });
+      if (stageShakeTimerRef.current) {
+        clearTimeout(stageShakeTimerRef.current);
+      }
+      stageShakeTimerRef.current = setTimeout(() => {
+        stageShakeTimerRef.current = null;
+        setStageShake((prev) => (prev?.nonce === nonce ? null : prev));
+      }, durationMs + 30);
+    }
+    setHudCues((prev) => [...prev.slice(-31), { nonce, cue }]);
+  }, []);
+
+  // Clear queued HUD cues and stage shake cleanly whenever cutscene ends or resets
+  useEffect(() => {
+    if (!activeCutscene) {
+      setHudCues([]);
+      setStageShake(null);
+      if (stageShakeTimerRef.current) {
+        clearTimeout(stageShakeTimerRef.current);
+        stageShakeTimerRef.current = null;
+      }
+    }
+  }, [activeCutscene]);
+
+  useEffect(() => {
+    return () => {
+      if (stageShakeTimerRef.current) {
+        clearTimeout(stageShakeTimerRef.current);
+      }
+    };
   }, []);
 
   const handleSkipCutscene = useCallback(() => {
@@ -1683,7 +1742,24 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
         {/* Main Responsive Board + Sidebar Layout */}
         <main className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_356px] gap-5 items-start pb-10">
           {/* 3D Chessboard Stage */}
-          <section className="relative surface-card rounded-3xl overflow-hidden aspect-square sm:aspect-[4/3] lg:aspect-auto lg:h-[min(76vh,680px)] min-h-[380px]">
+          <section
+            className={`relative surface-card rounded-3xl overflow-hidden aspect-square sm:aspect-[4/3] lg:aspect-auto lg:h-[min(76vh,680px)] min-h-[380px]${
+              activeCutscene && stageShake
+                ? stageShake.nonce % 2 === 0
+                  ? " anim-stage-shake-a"
+                  : " anim-stage-shake-b"
+                : ""
+            }`}
+            style={
+              activeCutscene && stageShake
+                ? ({
+                    "--shake-px": `${Math.round(5 + stageShake.intensity * 13)}px`,
+                    "--shake-rot": `${(0.35 + stageShake.intensity * 0.85).toFixed(2)}deg`,
+                    "--shake-ms": `${stageShake.durationMs}ms`,
+                  } as React.CSSProperties)
+                : undefined
+            }
+          >
             <ChessScene
               fen={activeFen}
               orientation={orientation}
@@ -1707,7 +1783,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
             {/* Cutscene-only HUD overlay (zero blur, pure GPU transform/opacity) */}
             <KillFeedOverlay
               activeCutscene={activeCutscene}
-              lastHudCue={lastHudCue}
+              hudCues={hudCues}
               onSkip={handleSkipCutscene}
             />
 
@@ -1832,8 +1908,10 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
         onFlipBoard={handleFlipBoard}
         muted={muted}
         volume={volume}
+        audioIntensity={audioIntensity}
         onToggleMute={handleToggleMute}
         onSetVolume={handleChangeVolume}
+        onToggleAudioIntensity={handleToggleAudioIntensity}
         onSelectMode={handleSelectMode}
         onQuickCreateOnline={() => void handleCreateRoom("5+0", "random")}
         onQuickStartBot={(d) => handleStartNewBotGame(d, playerColorBot)}
@@ -1865,6 +1943,8 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
         muted={muted}
         onChangeVolume={handleChangeVolume}
         onToggleMute={handleToggleMute}
+        audioIntensity={audioIntensity}
+        onChangeAudioIntensity={handleChangeAudioIntensity}
         cameraMode={cameraMode}
         onToggleCameraMode={handleToggleCameraMode}
         autoFlipLocal={autoFlipLocal}

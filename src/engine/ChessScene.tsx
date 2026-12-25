@@ -5,7 +5,7 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber"
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import type { PieceColor, Square } from "@/types/chess";
-import type { CutsceneRequest, HudCueEvent } from "@/types/kill";
+import type { CutsceneMood, CutsceneRequest, HudCueEvent } from "@/types/kill";
 import type { ThemeDefinition } from "@/types/theme";
 import { deriveBoard3DPalette } from "@/themes/themeEngine";
 import {
@@ -23,8 +23,16 @@ import {
   type CameraMode,
   type OrbitControlsLike,
 } from "./cameraRig";
-import { CutsceneDirector, type HiddenCutsceneSquares } from "./CutsceneDirector";
+import {
+  CutsceneDirector,
+  type CutsceneMoodTarget,
+  type HiddenCutsceneSquares,
+} from "./CutsceneDirector";
 import { getPieceGeometry, warmPieceGeometries } from "./pieceGeometries";
+import {
+  createBoardMicroGrainTexture,
+  createStudioEnvironmentMap,
+} from "./proceduralTextures";
 import { VfxPoolManager } from "./vfxPool";
 
 export type { CameraMode };
@@ -72,6 +80,155 @@ interface SlideTrack {
 
 const MAX_LEGAL_INSTANCES = 32;
 const ZERO_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
+
+interface MoodPreset {
+  bg: THREE.Color;
+  fog: THREE.Color;
+  fogNear: number;
+  fogFar: number;
+  hemiSky: THREE.Color;
+  hemiGround: THREE.Color;
+  hemiIntensity: number;
+  keyColor: THREE.Color;
+  keyIntensity: number;
+  rimColor: THREE.Color;
+  rimIntensity: number;
+  envIntensity: number;
+}
+
+/**
+ * Vivid pre-allocated cutscene lighting & backdrop takeover palettes for all 8 CutsceneMood values.
+ * Zero per-frame allocations: lerped directly into live scene lights/background inside useFrame.
+ */
+const MOOD_PALETTES: Record<CutsceneMood, MoodPreset> = {
+  neutral: {
+    bg: new THREE.Color("#131416"),
+    fog: new THREE.Color("#131416"),
+    fogNear: 20,
+    fogFar: 48,
+    hemiSky: new THREE.Color("#b4bac8"),
+    hemiGround: new THREE.Color("#1e2127"),
+    hemiIntensity: 0.82,
+    keyColor: new THREE.Color("#f6f8ff"),
+    keyIntensity: 1.75,
+    rimColor: new THREE.Color("#d4d7de"),
+    rimIntensity: 1.15,
+    envIntensity: 0.65,
+  },
+  tactical: {
+    bg: new THREE.Color("#07101d"),
+    fog: new THREE.Color("#0b182b"),
+    fogNear: 13,
+    fogFar: 35,
+    hemiSky: new THREE.Color("#3b6496"),
+    hemiGround: new THREE.Color("#060c16"),
+    hemiIntensity: 0.34,
+    keyColor: new THREE.Color("#cfe6ff"),
+    keyIntensity: 1.18,
+    rimColor: new THREE.Color("#38bdf8"),
+    rimIntensity: 3.2,
+    envIntensity: 0.38,
+  },
+  inferno: {
+    bg: new THREE.Color("#180604"),
+    fog: new THREE.Color("#290a04"),
+    fogNear: 12,
+    fogFar: 32,
+    hemiSky: new THREE.Color("#8a2b12"),
+    hemiGround: new THREE.Color("#140402"),
+    hemiIntensity: 0.32,
+    keyColor: new THREE.Color("#ffd0a3"),
+    keyIntensity: 1.24,
+    rimColor: new THREE.Color("#ff4714"),
+    rimIntensity: 3.9,
+    envIntensity: 0.36,
+  },
+  anime: {
+    bg: new THREE.Color("#050411"),
+    fog: new THREE.Color("#0b061d"),
+    fogNear: 11,
+    fogFar: 30,
+    hemiSky: new THREE.Color("#261a4f"),
+    hemiGround: new THREE.Color("#04030b"),
+    hemiIntensity: 0.22,
+    keyColor: new THREE.Color("#dad8ff"),
+    keyIntensity: 0.88,
+    rimColor: new THREE.Color("#ff1744"),
+    rimIntensity: 4.3,
+    envIntensity: 0.26,
+  },
+  void: {
+    bg: new THREE.Color("#04010a"),
+    fog: new THREE.Color("#0d041c"),
+    fogNear: 10,
+    fogFar: 28,
+    hemiSky: new THREE.Color("#3d1c70"),
+    hemiGround: new THREE.Color("#030108"),
+    hemiIntensity: 0.2,
+    keyColor: new THREE.Color("#dec8ff"),
+    keyIntensity: 0.84,
+    rimColor: new THREE.Color("#a855f7"),
+    rimIntensity: 4.2,
+    envIntensity: 0.25,
+  },
+  nuclear: {
+    bg: new THREE.Color("#261003"),
+    fog: new THREE.Color("#4d1f05"),
+    fogNear: 12,
+    fogFar: 34,
+    hemiSky: new THREE.Color("#ff9f2e"),
+    hemiGround: new THREE.Color("#2b0f02"),
+    hemiIntensity: 0.56,
+    keyColor: new THREE.Color("#fff1c2"),
+    keyIntensity: 1.88,
+    rimColor: new THREE.Color("#ff8800"),
+    rimIntensity: 4.6,
+    envIntensity: 0.48,
+  },
+  royal: {
+    bg: new THREE.Color("#0b0906"),
+    fog: new THREE.Color("#1a1409"),
+    fogNear: 13,
+    fogFar: 35,
+    hemiSky: new THREE.Color("#735a28"),
+    hemiGround: new THREE.Color("#0a0805"),
+    hemiIntensity: 0.34,
+    keyColor: new THREE.Color("#fff4d2"),
+    keyIntensity: 1.4,
+    rimColor: new THREE.Color("#fbbf24"),
+    rimIntensity: 3.9,
+    envIntensity: 0.52,
+  },
+  comic: {
+    bg: new THREE.Color("#0d1221"),
+    fog: new THREE.Color("#151d36"),
+    fogNear: 14,
+    fogFar: 38,
+    hemiSky: new THREE.Color("#6276b3"),
+    hemiGround: new THREE.Color("#0a0d17"),
+    hemiIntensity: 0.42,
+    keyColor: new THREE.Color("#fffdf2"),
+    keyIntensity: 2.15,
+    rimColor: new THREE.Color("#facc15"),
+    rimIntensity: 3.4,
+    envIntensity: 0.46,
+  },
+};
+
+interface ThemeLightingBaseline {
+  bg: THREE.Color;
+  fog: THREE.Color;
+  fogNear: number;
+  fogFar: number;
+  hemiSky: THREE.Color;
+  hemiGround: THREE.Color;
+  hemiIntensity: number;
+  keyColor: THREE.Color;
+  keyIntensity: number;
+  rimColor: THREE.Color;
+  rimIntensity: number;
+  envIntensity: number;
+}
 
 /**
  * Draws crisp monochrome file (a-h) and rank (1-8) labels onto a single shared CanvasTexture
@@ -197,47 +354,59 @@ function ChessSceneInner({
   // Shared board, piece, and highlight geometries & materials (mutated in-place on theme changes!)
   const resources = useMemo(() => {
     const initial = deriveBoard3DPalette(theme);
+    const microGrain = createBoardMicroGrainTexture();
 
     const tileGeom = new THREE.BoxGeometry(0.994, 0.16, 0.994);
     const lightSquareMat = new THREE.MeshStandardMaterial({
       color: initial.lightSquare,
       roughness: 0.44,
-      metalness: 0.06,
+      metalness: 0.08,
+      roughnessMap: microGrain.texture,
+      bumpMap: microGrain.texture,
+      bumpScale: 0.007,
     });
     const darkSquareMat = new THREE.MeshStandardMaterial({
       color: initial.darkSquare,
-      roughness: 0.48,
-      metalness: 0.08,
+      roughness: 0.46,
+      metalness: 0.12,
+      roughnessMap: microGrain.texture,
+      bumpMap: microGrain.texture,
+      bumpScale: 0.008,
     });
 
     const borderMat = new THREE.MeshStandardMaterial({
       color: initial.borderColor,
-      roughness: 0.42,
-      metalness: 0.18,
+      roughness: 0.38,
+      metalness: 0.22,
+      roughnessMap: microGrain.texture,
+      bumpMap: microGrain.texture,
+      bumpScale: 0.011,
     });
     const trimMat = new THREE.MeshStandardMaterial({
       color: initial.highlightSelected,
-      roughness: 0.35,
-      metalness: 0.35,
+      roughness: 0.3,
+      metalness: 0.45,
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.36,
     });
 
     const whitePieceMat = new THREE.MeshPhysicalMaterial({
       color: initial.whitePiece,
       roughness: initial.whitePieceRoughness,
-      metalness: 0.08,
-      clearcoat: 0.24,
-      clearcoatRoughness: 0.28,
+      metalness: 0.06,
+      clearcoat: 0.38,
+      clearcoatRoughness: 0.22,
+      envMapIntensity: 1.05,
     });
     whitePieceMat.userData.shared = true;
 
     const blackPieceMat = new THREE.MeshPhysicalMaterial({
       color: initial.blackPiece,
-      roughness: Math.min(initial.blackPieceRoughness, 0.24),
-      metalness: 0.3,
-      clearcoat: 0.5,
-      clearcoatRoughness: 0.2,
+      roughness: Math.min(initial.blackPieceRoughness, 0.22),
+      metalness: 0.26,
+      clearcoat: 0.68,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.25,
       emissive: new THREE.Color(initial.rimLight),
       emissiveIntensity: theme.isLight ? 0.015 : 0.038,
     });
@@ -333,6 +502,7 @@ function ChessSceneInner({
     const fog = new THREE.Fog(initial.fogColor, 20, 48);
 
     return {
+      microGrain,
       tileGeom,
       lightSquareMat,
       darkSquareMat,
@@ -387,13 +557,63 @@ function ChessSceneInner({
       resources.checkRingGeom.dispose();
       resources.labelTexture?.dispose();
       resources.labelMat.dispose();
+      resources.microGrain.dispose();
     };
   }, [resources]);
 
-  // Light refs for in-place theme updates
+  // Light refs for in-place theme updates & ref-driven cutscene mood takeovers
   const hemiLightRef = useRef<THREE.HemisphereLight>(null);
   const keyLightRef = useRef<THREE.DirectionalLight>(null);
   const rimLightRef = useRef<THREE.DirectionalLight>(null);
+
+  // Active theme baseline lighting (updated in-place on theme changes; zero allocations in useFrame)
+  const themeLightingRef = useRef<ThemeLightingBaseline | null>(null);
+  if (themeLightingRef.current === null) {
+    const initial = deriveBoard3DPalette(theme);
+    themeLightingRef.current = {
+      bg: new THREE.Color(initial.background),
+      fog: new THREE.Color(initial.fogColor),
+      fogNear: 20,
+      fogFar: 48,
+      hemiSky: new THREE.Color(initial.ambientLight),
+      hemiGround: new THREE.Color(initial.borderColor),
+      hemiIntensity: theme.isLight ? 0.92 : 0.8,
+      keyColor: new THREE.Color(initial.keyLight),
+      keyIntensity: theme.isLight ? 1.55 : 1.75,
+      rimColor: new THREE.Color(initial.rimLight),
+      rimIntensity: theme.isLight ? 0.58 : 1.15,
+      envIntensity: theme.isLight ? 0.55 : 0.65,
+    };
+  }
+
+  // Ref-driven cutscene mood state & pre-allocated scratch colors (ZERO React re-renders!)
+  const moodTargetRef = useRef<CutsceneMoodTarget>({
+    mood: "neutral",
+    intensity: 0,
+  });
+  const moodAnimRef = useRef({
+    blend: 0,
+    settled: true,
+    tBg: new THREE.Color(),
+    tFog: new THREE.Color(),
+    tHemiSky: new THREE.Color(),
+    tHemiGround: new THREE.Color(),
+    tKey: new THREE.Color(),
+    tRim: new THREE.Color(),
+  });
+
+  // Singleton per-renderer procedural Studio Softbox PMREM Environment Map (cleanly disposed on unmount)
+  useEffect(() => {
+    const studioEnv = createStudioEnvironmentMap(gl);
+    scene.environment = studioEnv.envMap;
+    scene.environmentIntensity = themeLightingRef.current?.envIntensity ?? 0.65;
+    return () => {
+      if (scene.environment === studioEnv.envMap) {
+        scene.environment = null;
+      }
+      studioEnv.dispose();
+    };
+  }, [gl, scene]);
 
   // Attach scene background & fog once
   useEffect(() => {
@@ -404,9 +624,20 @@ function ChessSceneInner({
   // IN-PLACE THEME MUTATION (zero Canvas remounts, zero geometry/material rebuilds!)
   useEffect(() => {
     const palette = deriveBoard3DPalette(theme);
+    const base = themeLightingRef.current!;
 
-    resources.bgColor.set(palette.background);
-    resources.fog.color.set(palette.fogColor);
+    base.bg.set(palette.background);
+    base.fog.set(palette.fogColor);
+    base.fogNear = 20;
+    base.fogFar = 48;
+    base.hemiSky.set(palette.ambientLight);
+    base.hemiGround.set(palette.borderColor);
+    base.hemiIntensity = theme.isLight ? 0.92 : 0.8;
+    base.keyColor.set(palette.keyLight);
+    base.keyIntensity = theme.isLight ? 1.55 : 1.75;
+    base.rimColor.set(palette.rimLight);
+    base.rimIntensity = theme.isLight ? 0.58 : 1.15;
+    base.envIntensity = theme.isLight ? 0.55 : 0.65;
 
     resources.lightSquareMat.color.set(palette.lightSquare);
     resources.darkSquareMat.color.set(palette.darkSquare);
@@ -416,7 +647,7 @@ function ChessSceneInner({
     resources.whitePieceMat.color.set(palette.whitePiece);
     resources.whitePieceMat.roughness = palette.whitePieceRoughness;
     resources.blackPieceMat.color.set(palette.blackPiece);
-    resources.blackPieceMat.roughness = Math.min(palette.blackPieceRoughness, 0.24);
+    resources.blackPieceMat.roughness = Math.min(palette.blackPieceRoughness, 0.22);
     resources.blackPieceMat.emissive.set(palette.rimLight);
     resources.blackPieceMat.emissiveIntensity = theme.isLight ? 0.015 : 0.038;
 
@@ -429,25 +660,34 @@ function ChessSceneInner({
     resources.checkRingMat.color.set(palette.highlightCheck);
     resources.hoverMat.color.set(palette.highlightSelected);
 
-    if (hemiLightRef.current) {
-      hemiLightRef.current.color.set(palette.ambientLight);
-      hemiLightRef.current.groundColor.set(palette.borderColor);
-      hemiLightRef.current.intensity = theme.isLight ? 0.94 : 0.82;
-    }
-    if (keyLightRef.current) {
-      keyLightRef.current.color.set(palette.keyLight);
-      keyLightRef.current.intensity = theme.isLight ? 1.55 : 1.75;
-    }
-    if (rimLightRef.current) {
-      rimLightRef.current.color.set(palette.rimLight);
-      rimLightRef.current.intensity = theme.isLight ? 0.58 : 1.15;
+    // Apply immediately to live lights/backdrop when not inside a cutscene mood takeover
+    if (moodTargetRef.current.intensity <= 0 && moodAnimRef.current.settled) {
+      resources.bgColor.copy(base.bg);
+      resources.fog.color.copy(base.fog);
+      resources.fog.near = base.fogNear;
+      resources.fog.far = base.fogFar;
+      scene.environmentIntensity = base.envIntensity;
+
+      if (hemiLightRef.current) {
+        hemiLightRef.current.color.copy(base.hemiSky);
+        hemiLightRef.current.groundColor.copy(base.hemiGround);
+        hemiLightRef.current.intensity = base.hemiIntensity;
+      }
+      if (keyLightRef.current) {
+        keyLightRef.current.color.copy(base.keyColor);
+        keyLightRef.current.intensity = base.keyIntensity;
+      }
+      if (rimLightRef.current) {
+        rimLightRef.current.color.copy(base.rimColor);
+        rimLightRef.current.intensity = base.rimIntensity;
+      }
     }
 
     if (resources.labelCanvas && resources.labelTexture) {
       paintBoardLabels(resources.labelCanvas, theme.subColor);
       resources.labelTexture.needsUpdate = true;
     }
-  }, [theme, resources]);
+  }, [theme, resources, scene]);
 
   // 2-draw-call InstancedMesh chessboard (32 light + 32 dark)
   const lightBoardRef = useRef<THREE.InstancedMesh>(null);
@@ -693,6 +933,103 @@ function ChessSceneInner({
       checkRingRef.current.scale.set(scale, 1, scale);
       resources.checkRingMat.opacity = 0.62 + pulse * 0.32;
     }
+
+    // 4. Dramatic ref-driven cutscene lighting & backdrop takeover (ZERO React re-renders / ZERO GC!)
+    const moodTarget = moodTargetRef.current;
+    const moodAnim = moodAnimRef.current;
+    const wantBlend =
+      moodTarget.mood === "neutral"
+        ? 0
+        : Math.min(1, Math.max(0, moodTarget.intensity));
+
+    if (wantBlend > 0.0005 || !moodAnim.settled) {
+      const base = themeLightingRef.current!;
+      const preset = MOOD_PALETTES[moodTarget.mood] ?? MOOD_PALETTES.neutral;
+      const overdrive =
+        moodTarget.mood === "neutral" ? 1 : Math.max(1, moodTarget.intensity);
+
+      moodAnim.settled = false;
+      const rate = wantBlend > 0 ? 8.2 : 5.0;
+      const damp = 1 - Math.exp(-rate * dt);
+      moodAnim.blend += (wantBlend - moodAnim.blend) * damp;
+
+      // Compute desired target colors & scalars by mixing theme baseline -> mood preset
+      moodAnim.tBg.copy(base.bg).lerp(preset.bg, wantBlend);
+      moodAnim.tFog.copy(base.fog).lerp(preset.fog, wantBlend);
+      moodAnim.tHemiSky.copy(base.hemiSky).lerp(preset.hemiSky, wantBlend);
+      moodAnim.tHemiGround.copy(base.hemiGround).lerp(preset.hemiGround, wantBlend);
+      moodAnim.tKey.copy(base.keyColor).lerp(preset.keyColor, wantBlend);
+      moodAnim.tRim.copy(base.rimColor).lerp(preset.rimColor, wantBlend);
+
+      const targetFogNear = base.fogNear + (preset.fogNear - base.fogNear) * wantBlend;
+      const targetFogFar = base.fogFar + (preset.fogFar - base.fogFar) * wantBlend;
+      const targetHemiInt =
+        base.hemiIntensity + (preset.hemiIntensity - base.hemiIntensity) * wantBlend;
+      const targetKeyInt =
+        base.keyIntensity + (preset.keyIntensity - base.keyIntensity) * wantBlend;
+      const targetRimInt =
+        (base.rimIntensity + (preset.rimIntensity - base.rimIntensity) * wantBlend) *
+        overdrive;
+      const targetEnvInt =
+        base.envIntensity + (preset.envIntensity - base.envIntensity) * wantBlend;
+
+      resources.bgColor.lerp(moodAnim.tBg, damp);
+      resources.fog.color.lerp(moodAnim.tFog, damp);
+      resources.fog.near += (targetFogNear - resources.fog.near) * damp;
+      resources.fog.far += (targetFogFar - resources.fog.far) * damp;
+      scene.environmentIntensity +=
+        (targetEnvInt - scene.environmentIntensity) * damp;
+
+      const hemi = hemiLightRef.current;
+      if (hemi) {
+        hemi.color.lerp(moodAnim.tHemiSky, damp);
+        hemi.groundColor.lerp(moodAnim.tHemiGround, damp);
+        hemi.intensity += (targetHemiInt - hemi.intensity) * damp;
+      }
+
+      const key = keyLightRef.current;
+      if (key) {
+        key.color.lerp(moodAnim.tKey, damp);
+        key.intensity += (targetKeyInt - key.intensity) * damp;
+      }
+
+      const rim = rimLightRef.current;
+      if (rim) {
+        rim.color.lerp(moodAnim.tRim, damp);
+        rim.intensity += (targetRimInt - rim.intensity) * damp;
+      }
+
+      // Snap cleanly back to exact Monkeytype theme palette once settled at neutral
+      if (
+        wantBlend === 0 &&
+        moodAnim.blend < 0.002 &&
+        Math.abs(resources.bgColor.r - base.bg.r) < 0.003 &&
+        Math.abs(resources.bgColor.g - base.bg.g) < 0.003 &&
+        Math.abs(resources.bgColor.b - base.bg.b) < 0.003 &&
+        (!rim || Math.abs(rim.intensity - base.rimIntensity) < 0.008)
+      ) {
+        moodAnim.blend = 0;
+        moodAnim.settled = true;
+        resources.bgColor.copy(base.bg);
+        resources.fog.color.copy(base.fog);
+        resources.fog.near = base.fogNear;
+        resources.fog.far = base.fogFar;
+        scene.environmentIntensity = base.envIntensity;
+        if (hemi) {
+          hemi.color.copy(base.hemiSky);
+          hemi.groundColor.copy(base.hemiGround);
+          hemi.intensity = base.hemiIntensity;
+        }
+        if (key) {
+          key.color.copy(base.keyColor);
+          key.intensity = base.keyIntensity;
+        }
+        if (rim) {
+          rim.color.copy(base.rimColor);
+          rim.intensity = base.rimIntensity;
+        }
+      }
+    }
   });
 
   // Board hit-plane raycasting (click-to-move + crisp pointer hover)
@@ -785,14 +1122,15 @@ function ChessSceneInner({
         intensity={1.65}
         castShadow
         shadow-mapSize={[1024, 1024]}
-        shadow-camera-left={-5}
-        shadow-camera-right={5}
-        shadow-camera-top={5}
-        shadow-camera-bottom={-5}
+        shadow-radius={3.0}
+        shadow-camera-left={-5.2}
+        shadow-camera-right={5.2}
+        shadow-camera-top={5.2}
+        shadow-camera-bottom={-5.2}
         shadow-camera-near={1}
         shadow-camera-far={28}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.025}
+        shadow-bias={-0.0003}
+        shadow-normalBias={0.02}
       />
       <directionalLight
         ref={rimLightRef}
@@ -983,6 +1321,7 @@ function ChessSceneInner({
         whitePieceMat={resources.whitePieceMat}
         blackPieceMat={resources.blackPieceMat}
         hiddenSquaresRef={hiddenSquaresRef}
+        moodTargetRef={moodTargetRef}
         onCutsceneComplete={onCutsceneComplete}
         onHudCue={onHudCue}
         onPlaySfx={onPlaySfx}

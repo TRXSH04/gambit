@@ -53,7 +53,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Dropkick",
     piece: "p",
     feedVerb: "DROPKICKED",
-    durationSec: 4.3,
+    durationSec: 3.8,
     description: "Leaps horizontally into a flying two-foot dropkick blasting the victim off the board.",
   },
   pawn_bat: {
@@ -61,7 +61,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Home Run",
     piece: "p",
     feedVerb: "HOMERUN'D",
-    durationSec: 4.6,
+    durationSec: 4.0,
     description: "Winds up a 3D baseball bat and launches the victim sky-high into a star twinkle.",
   },
   pawn_glock: {
@@ -69,7 +69,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Sideways Glock",
     piece: "p",
     feedVerb: "LIT UP",
-    durationSec: 4.4,
+    durationSec: 3.8,
     description: "Pulls a tiny pistol sideways and rapid-fires with tracers and flying brass casings.",
   },
   pawn_grenade: {
@@ -77,7 +77,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Frag Grenade",
     piece: "p",
     feedVerb: "FRAG'D",
-    durationSec: 4.9,
+    durationSec: 4.3,
     description: "Lobs a bouncing frag grenade onto the target square and ducks behind cover before detonation.",
   },
   pawn_bonk: {
@@ -85,7 +85,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Mega Bonk",
     piece: "p",
     feedVerb: "BONKED",
-    durationSec: 4.4,
+    durationSec: 3.7,
     description: "Drops an oversized comic mallet overhead, flattening the victim paper-thin.",
   },
 
@@ -95,7 +95,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Homing Missile",
     piece: "r",
     feedVerb: "MISSILE-LOCKED",
-    durationSec: 5.0,
+    durationSec: 4.4,
     description: "Splits open a rocket turret, sweeps a laser lock, and fires a smoke-trailing homing missile.",
   },
   rook_minigun: {
@@ -103,7 +103,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Minigun",
     piece: "r",
     feedVerb: "SHREDDED",
-    durationSec: 4.8,
+    durationSec: 4.2,
     description: "Spins up a 6-barrel Gatling gun pouring tracers and raining brass shells.",
   },
   rook_tank: {
@@ -111,7 +111,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Tank Cannon",
     piece: "r",
     feedVerb: "SHELL-SHOCKED",
-    durationSec: 4.7,
+    durationSec: 4.1,
     description: "Extends a heavy tank barrel, recoils hard, and fires an armor-piercing explosive shell.",
   },
   rook_anvil: {
@@ -119,7 +119,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Falling Anvil",
     piece: "r",
     feedVerb: "FLATTENED",
-    durationSec: 4.5,
+    durationSec: 3.9,
     description: "Drops a giant iron anvil from the sky onto a growing shadow, crushing the victim flat.",
   },
 
@@ -129,7 +129,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Flaming Suplex",
     piece: "n",
     feedVerb: "SUPLEXED",
-    durationSec: 5.1,
+    durationSec: 4.4,
     description: "Drifts in flaming arcs, grabs the victim, and slams a spinning sky-high suplex.",
   },
   knight_uppercut: {
@@ -137,7 +137,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Flaming Uppercut",
     piece: "n",
     feedVerb: "UPPERCUTTED",
-    durationSec: 4.6,
+    durationSec: 4.0,
     description: "Charges in flames and delivers a rising uppercut sending the victim into orbit.",
   },
   knight_shotgun: {
@@ -145,7 +145,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Vault Shotgun",
     piece: "n",
     feedVerb: "BLASTED",
-    durationSec: 4.7,
+    durationSec: 4.1,
     description: "Vaults overhead in slow-mo, pumps a shotgun mid-air, and fires a wide buckshot blast.",
   },
   knight_roundhouse: {
@@ -153,7 +153,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Tornado Kick",
     piece: "n",
     feedVerb: "ROUNDHOUSED",
-    durationSec: 4.5,
+    durationSec: 3.9,
     description: "Spins into a blazing 360-degree tornado roundhouse kick punting the victim skyward.",
   },
 
@@ -163,7 +163,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "360 Noscope",
     piece: "b",
     feedVerb: "360-NOSCOPED",
-    durationSec: 5.2,
+    durationSec: 4.3,
     description: "Leaps high, flashes a red laser sight, spins 360 degrees in slow-mo, and hits the X-marker.",
   },
   bishop_720_quickscope: {
@@ -171,7 +171,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "720 Quickscope",
     piece: "b",
     feedVerb: "720-QUICKSCOPED",
-    durationSec: 5.4,
+    durationSec: 4.5,
     description: "High-jump 720-degree trickshot with a crisp scope-reticle flash and slow-mo shatter.",
   },
 
@@ -181,7 +181,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Anime Slash",
     piece: "q",
     feedVerb: "SLICED",
-    durationSec: 5.3,
+    durationSec: 4.9,
     description: "Teleports behind with a red glint, freezes time across twenty neon slashes, then sheathes.",
   },
   queen_orbital_laser: {
@@ -189,7 +189,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Orbital Laser",
     piece: "q",
     feedVerb: "OBLITERATED",
-    durationSec: 5.2,
+    durationSec: 4.6,
     description: "Locks concentric targeting rings and calls down a sky-to-ground orbital ion beam.",
   },
   queen_airstrike: {
@@ -197,7 +197,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Jet Airstrike",
     piece: "q",
     feedVerb: "CARPET-BOMBED",
-    durationSec: 5.4,
+    durationSec: 4.7,
     description: "Tosses a smoke flare and summons supersonic jets dropping a chain of explosions.",
   },
   queen_blackhole: {
@@ -205,7 +205,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Black Hole",
     piece: "q",
     feedVerb: "ERASED",
-    durationSec: 5.5,
+    durationSec: 5.0,
     description: "Snaps open a swirling accretion-disk singularity that spaghettifies and collapses the victim.",
   },
 
@@ -215,7 +215,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Golden Nuke",
     piece: "k",
     feedVerb: "NUKED",
-    durationSec: 5.8,
+    durationSec: 5.2,
     description: "Enters the launch code in a golden briefcase and drops a warhead with a towering mushroom cloud.",
   },
   king_banhammer: {
@@ -223,7 +223,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     name: "Ban Hammer",
     piece: "k",
     feedVerb: "BANNED",
-    durationSec: 4.9,
+    durationSec: 4.3,
     description: "Summons a colossal golden royal hammer from above and slams it down with a golden seal.",
   },
 
@@ -234,7 +234,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     piece: "special",
     specialType: "checkmate",
     feedVerb: "CHECKMATED",
-    durationSec: 5.6,
+    durationSec: 5.0,
     description: "Slow-mo orbit around the doomed King as a final strike pops its crown across the board.",
   },
   special_promotion: {
@@ -243,7 +243,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     piece: "special",
     specialType: "promotion",
     feedVerb: "PROMOTED",
-    durationSec: 4.5,
+    durationSec: 3.9,
     description: "A vertical pillar of light lifts and spins the pawn into its newly promoted form.",
   },
   special_en_passant: {
@@ -252,7 +252,7 @@ export const KILL_CATALOG: Record<KillId, KillMeta> = {
     piece: "special",
     specialType: "en_passant",
     feedVerb: "EN-PASSANTED",
-    durationSec: 4.6,
+    durationSec: 3.9,
     description: "Stealth drive-by past the bypassed pawn with a casual strike before it detonates behind.",
   },
 };
@@ -327,13 +327,29 @@ export function formatKillFeedText(
   return `${names[attacker]} ${meta.feedVerb} ${names[victim]}`;
 }
 
+export type AudioIntensityMode = "unhinged" | "balanced";
+
+export type CutsceneMood =
+  | "neutral"
+  | "tactical"
+  | "inferno"
+  | "anime"
+  | "void"
+  | "nuclear"
+  | "royal"
+  | "comic";
+
 export type HudCueEvent =
   | { type: "hitmarker"; durationMs: number; crit?: boolean }
   | { type: "scope_flash"; durationMs: number }
   | { type: "screen_flash"; color: string; opacity: number; durationMs: number }
   | { type: "vignette"; color: string; intensity: number; durationMs: number }
   | { type: "speed_lines"; active: boolean; color?: string }
-  | { type: "feed_banner"; text: string; subtext?: string; durationMs?: number };
+  | { type: "feed_banner"; text: string; subtext?: string; durationMs?: number }
+  | { type: "impact_frame"; style?: "bw" | "invert" | "crimson" | "gold"; durationMs?: number }
+  | { type: "chromatic_glitch"; intensity?: number; durationMs?: number }
+  | { type: "screen_shake"; intensity?: number; durationMs?: number }
+  | { type: "impact_callout"; text: string; subtext?: string; color?: string; durationMs?: number };
 
 export interface VfxPoolAPI {
   spawnSpark: (
@@ -412,6 +428,10 @@ export interface CameraRigAPI {
   addShake: (intensity: number) => void;
   setTimeScale: (scale: number) => void;
   hitStop: (durationSec: number) => void;
+  /** Optional Dutch-tilt camera roll in radians during cutscenes. */
+  setRoll?: (radians: number) => void;
+  /** Optional instant decaying FOV slam punch in degrees. */
+  punchFov?: (deltaDegrees: number) => void;
 }
 
 export interface KillAnimationContext {
@@ -430,6 +450,8 @@ export interface KillAnimationContext {
   camera: CameraRigAPI;
   emitHud: (cue: HudCueEvent) => void;
   playSfx: (cue: string, gain?: number) => void;
+  /** Optional dramatic cutscene lighting/backdrop takeover. */
+  setMood?: (mood: CutsceneMood, intensity?: number) => void;
   duration: number;
   state: Record<string, unknown>;
 }

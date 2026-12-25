@@ -34,7 +34,12 @@ import {
   type ThemeDefinition,
 } from "@/themes/themeEngine";
 import type { BotDifficulty, GameMode } from "@/types/chess";
-import { ALL_KILL_IDS, KILL_CATALOG, type KillId } from "@/types/kill";
+import {
+  ALL_KILL_IDS,
+  KILL_CATALOG,
+  type AudioIntensityMode,
+  type KillId,
+} from "@/types/kill";
 import type { CameraMode } from "./uiHelpers";
 
 type SubMenu =
@@ -74,8 +79,10 @@ interface CommandPaletteProps {
   onFlipBoard: () => void;
   muted: boolean;
   volume: number;
+  audioIntensity: AudioIntensityMode;
   onToggleMute: () => void;
   onSetVolume: (v: number) => void;
+  onToggleAudioIntensity: () => void;
   onSelectMode: (mode: GameMode) => void;
   onQuickCreateOnline: () => void;
   onQuickStartBot: (difficulty: BotDifficulty) => void;
@@ -119,8 +126,10 @@ export const CommandPalette = React.memo(function CommandPalette({
   onFlipBoard,
   muted,
   volume,
+  audioIntensity,
   onToggleMute,
   onSetVolume,
+  onToggleAudioIntensity,
   onSelectMode,
   onQuickCreateOnline,
   onQuickStartBot,
@@ -332,6 +341,22 @@ export const CommandPalette = React.memo(function CommandPalette({
         },
       },
       {
+        id: "audio-intensity",
+        group: "Audio",
+        label:
+          audioIntensity === "unhinged"
+            ? "Audio Impact: Switch to Balanced"
+            : "Audio Impact: Switch to Unhinged",
+        searchText:
+          "audio sound impact intensity unhinged balanced loudness bass dsp",
+        hint: audioIntensity,
+        icon: <Sliders className="w-3.5 h-3.5" />,
+        action: () => {
+          onToggleAudioIntensity();
+          onClose();
+        },
+      },
+      {
         id: "audio-25",
         group: "Audio",
         label: "Volume: 25%",
@@ -365,7 +390,15 @@ export const CommandPalette = React.memo(function CommandPalette({
         },
       },
     ],
-    [muted, volume, onToggleMute, onSetVolume, onClose]
+    [
+      muted,
+      volume,
+      audioIntensity,
+      onToggleMute,
+      onSetVolume,
+      onToggleAudioIntensity,
+      onClose,
+    ]
   );
 
   const finisherCommands: CommandItem[] = useMemo(
@@ -527,8 +560,10 @@ export const CommandPalette = React.memo(function CommandPalette({
       {
         id: "cat-audio",
         label: "Audio...",
-        searchText: "audio sound volume mute",
-        hint: muted ? "muted" : `${Math.round(volume * 100)}%`,
+        searchText: "audio sound volume mute impact unhinged balanced",
+        hint: muted
+          ? "muted"
+          : `${Math.round(volume * 100)}% · ${audioIntensity}`,
         icon: muted ? (
           <VolumeX className="w-3.5 h-3.5" />
         ) : (
@@ -590,6 +625,7 @@ export const CommandPalette = React.memo(function CommandPalette({
       cameraMode,
       muted,
       volume,
+      audioIntensity,
       matchCommands.length,
     ]
   );

@@ -15,6 +15,7 @@ import {
   DEFAULT_KILL_LOADOUT,
   KILL_CATALOG,
   KILLS_BY_PIECE,
+  type AudioIntensityMode,
   type KillId,
   type KillLoadout,
 } from "@/types/kill";
@@ -28,6 +29,8 @@ interface SettingsLoadoutModalProps {
   muted: boolean;
   onChangeVolume: (v: number) => void;
   onToggleMute: () => void;
+  audioIntensity: AudioIntensityMode;
+  onChangeAudioIntensity: (mode: AudioIntensityMode) => void;
   cameraMode: CameraMode;
   onToggleCameraMode: () => void;
   autoFlipLocal: boolean;
@@ -44,6 +47,11 @@ const QUALITY_OPTIONS: Array<{ id: QualityPreset; label: string }> = [
   { id: "eco", label: "Eco" },
 ];
 
+const INTENSITY_OPTIONS: Array<{ id: AudioIntensityMode; label: string }> = [
+  { id: "unhinged", label: "Unhinged" },
+  { id: "balanced", label: "Balanced" },
+];
+
 const LOADOUT_PIECES: PieceType[] = ["p", "r", "n", "b", "q", "k"];
 
 export const SettingsLoadoutModal = React.memo(function SettingsLoadoutModal({
@@ -54,6 +62,8 @@ export const SettingsLoadoutModal = React.memo(function SettingsLoadoutModal({
   muted,
   onChangeVolume,
   onToggleMute,
+  audioIntensity,
+  onChangeAudioIntensity,
   cameraMode,
   onToggleCameraMode,
   autoFlipLocal,
@@ -198,31 +208,63 @@ export const SettingsLoadoutModal = React.memo(function SettingsLoadoutModal({
             <h3 className="text-xs font-mono-num uppercase tracking-wider text-sub">
               Audio
             </h3>
-            <div className="surface-nested rounded-2xl p-3.5 flex items-center gap-3">
-              <button
-                type="button"
-                onClick={onToggleMute}
-                className="pill-btn p-2 surface-card text-sub hover:text-main"
-                aria-label={muted ? "Unmute audio" : "Mute audio"}
-              >
-                {muted ? (
-                  <VolumeX className="w-4 h-4 text-err" />
-                ) : (
-                  <Volume2 className="w-4 h-4 text-main" />
-                )}
-              </button>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={muted ? 0 : Math.round(volume * 100)}
-                onChange={(e) => onChangeVolume(Number(e.target.value) / 100)}
-                className="flex-1 accent-[var(--main-color)] cursor-pointer"
-                aria-label="Master volume"
-              />
-              <span className="text-xs font-mono-num text-sub w-10 text-right">
-                {muted ? "0%" : `${Math.round(volume * 100)}%`}
-              </span>
+            <div className="surface-nested rounded-2xl p-3.5 space-y-3">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  className="pill-btn p-2 surface-card text-sub hover:text-main"
+                  aria-label={muted ? "Unmute audio" : "Mute audio"}
+                >
+                  {muted ? (
+                    <VolumeX className="w-4 h-4 text-err" />
+                  ) : (
+                    <Volume2 className="w-4 h-4 text-main" />
+                  )}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={muted ? 0 : Math.round(volume * 100)}
+                  onChange={(e) => onChangeVolume(Number(e.target.value) / 100)}
+                  className="flex-1 accent-[var(--main-color)] cursor-pointer"
+                  aria-label="Master volume"
+                />
+                <span className="text-xs font-mono-num text-sub w-10 text-right">
+                  {muted ? "0%" : `${Math.round(volume * 100)}%`}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-2 border-t">
+                <div>
+                  <div className="text-xs font-medium">Audio Impact</div>
+                  <div className="text-[11px] text-sub">
+                    Dynamic headroom & acoustics during capture sequences
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 p-1 rounded-full surface-card">
+                  {INTENSITY_OPTIONS.map((opt) => {
+                    const active = audioIntensity === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeAudioIntensity(opt.id)}
+                        className="pill-btn px-3 py-1 text-xs font-medium"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--main-color)"
+                            : "transparent",
+                          color: active ? "var(--bg-color)" : "var(--sub-color)",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </section>
 

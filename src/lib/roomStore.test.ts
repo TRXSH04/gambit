@@ -18,8 +18,8 @@ describe("kill catalog contract", () => {
     for (const id of ALL_KILL_IDS) {
       const meta = KILL_CATALOG[id];
       expect(meta.id).toBe(id);
-      expect(meta.durationSec).toBeGreaterThanOrEqual(4.2);
-      expect(meta.durationSec).toBeLessThanOrEqual(5.8);
+      expect(meta.durationSec).toBeGreaterThanOrEqual(3.5);
+      expect(meta.durationSec).toBeLessThanOrEqual(5.2);
     }
     expect(KILLS_BY_PIECE.p.length).toBe(5);
     expect(KILLS_BY_PIECE.r.length).toBe(4);

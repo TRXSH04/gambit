@@ -23,7 +23,8 @@ const FOV_2D = 38;
  * Ref-driven camera choreographer supporting:
  * - Sleek 3D angled perspective with constrained OrbitControls
  * - Serene flat 2D overhead top-down mode
- * - Dramatic cutscene swoop, shake, FOV punch, slow-mo timeScale & hit-stop freeze frames
+ * - Dramatic cutscene swoop, physical multi-axis + roll shake, Dutch-tilt roll,
+ *   instant decaying FOV slam punch, slow-mo timeScale & hit-stop freeze frames
  * - Smooth glide right back to the user's chosen 2D or 3D view after cutscenes
  */
 export class CameraRigController {
@@ -38,11 +39,13 @@ export class CameraRigController {
   private readonly cutsceneTargetPos = new THREE.Vector3(0, 4, 5);
   private readonly cutsceneTargetLookAt = new THREE.Vector3(0, 0.4, 0);
   private cutsceneTargetFov = 44;
+  private cutsceneTargetRoll = 0;
 
   // Smoothed live cutscene vectors (prevents sudden snapping on frame 1)
   private readonly livePos = new THREE.Vector3(0, 9.6, 10.6);
   private readonly liveLookAt = new THREE.Vector3(0, 0, 0);
   private liveFov = FOV_3D;
+  private liveRoll = 0;
 
   // Resting / transition target
   private transitionActive = false;
@@ -50,15 +53,22 @@ export class CameraRigController {
   private readonly restLookAt = new THREE.Vector3().copy(ORIGIN);
   private restFov = FOV_3D;
 
-  // Juice: shake, time dilation, hit-stop
+  // Juice: physical shake, FOV slam punch, time dilation, hit-stop
   private shakeIntensity = 0;
   private shakePhase = 0;
+  private fovPunch = 0;
   private timeScale = 1.0;
   private hitStopRemaining = 0;
 
-  // Scratch vectors (zero per-frame allocations)
+  // Scratch vectors & quaternions (zero per-frame allocations)
   private readonly _shakeOffset = new THREE.Vector3();
   private readonly _finalPos = new THREE.Vector3();
+  private readonly _forward = new THREE.Vector3();
+  private readonly _right = new THREE.Vector3();
+  private readonly _up = new THREE.Vector3();
+  private readonly _worldUp = new THREE.Vector3(0, 1, 0);
+  private readonly _axisZ = new THREE.Vector3(0, 0, 1);
+  private readonly _rollQuat = new THREE.Quaternion();
 
   constructor() {
     this.api = {
@@ -66,13 +76,15 @@ export class CameraRigController {
         this.cutsceneTargetPos.copy(pos);
         this.cutsceneTargetLookAt.copy(lookAt);
         if (typeof fov === "number" && Number.isFinite(fov)) {
-          this.cutsceneTargetFov = THREE.MathUtils.clamp(fov, 22, 72);
+          this.cutsceneTargetFov = THREE.MathUtils.clamp(fov, 22, 74);
         }
         this.hasPoseTarget = true;
       },
       addShake: (intensity: number) => {
         if (!Number.isFinite(intensity) || intensity <= 0) return;
-        this.shakeIntensity = Math.min(1.8, Math.max(this.shakeIntensity, intensity));
+        const peak = Math.max(this.shakeIntensity, intensity);
+        const stacked = peak + Math.min(this.shakeIntensity, intensity) * 0.22;
+        this.shakeIntensity = Math.min(2.4, stacked);
       },
       setTimeScale: (scale: number) => {
         if (!Number.isFinite(scale)) return;
@@ -83,6 +95,18 @@ export class CameraRigController {
         this.hitStopRemaining = Math.max(
           this.hitStopRemaining,
           Math.min(0.45, durationSec)
+        );
+      },
+      setRoll: (radians: number) => {
+        if (!Number.isFinite(radians)) return;
+        this.cutsceneTargetRoll = THREE.MathUtils.clamp(radians, -0.78, 0.78);
+      },
+      punchFov: (deltaDegrees: number) => {
+        if (!Number.isFinite(deltaDegrees) || deltaDegrees === 0) return;
+        this.fovPunch = THREE.MathUtils.clamp(
+          this.fovPunch + deltaDegrees,
+          -20,
+          24
         );
       },
     };
@@ -145,6 +169,9 @@ export class CameraRigController {
     this.hasPoseTarget = false;
     this.transitionActive = false;
     this.shakeIntensity = 0;
+    this.fovPunch = 0;
+    this.cutsceneTargetRoll = 0;
+    this.liveRoll = 0;
     this.timeScale = 1.0;
     this.hitStopRemaining = 0;
 
@@ -167,10 +194,12 @@ export class CameraRigController {
     this.overrideActive = false;
     this.hasPoseTarget = false;
     this.shakeIntensity = 0;
+    this.cutsceneTargetRoll = 0;
+    this.fovPunch = 0;
     this.timeScale = 1.0;
     this.hitStopRemaining = 0;
 
-    // Smoothly glide right back to the user's chosen 2D or 3D view
+    // Smoothly glide right back to the user's chosen 2D or 3D view (and unwind any Dutch tilt to 0)
     this.computeDefaultPose(this.restPos, this.restLookAt);
     this.restFov = this.mode === "2d" ? FOV_2D : FOV_3D;
     this.transitionActive = true;
@@ -205,32 +234,86 @@ export class CameraRigController {
       }
 
       // Snappy cinematic swoop even when launching from flat 2D overhead
-      const damp = 1 - Math.exp(-9.5 * dt);
+      const damp = 1 - Math.exp(-10.5 * dt);
       if (this.hasPoseTarget) {
         this.livePos.lerp(this.cutsceneTargetPos, damp);
         this.liveLookAt.lerp(this.cutsceneTargetLookAt, damp);
         this.liveFov += (this.cutsceneTargetFov - this.liveFov) * damp;
       }
 
-      // Apply decaying multi-axis camera shake
+      // Smooth Dutch-tilt roll around the camera's view axis
+      const rollDamp = 1 - Math.exp(-11.5 * dt);
+      this.liveRoll += (this.cutsceneTargetRoll - this.liveRoll) * rollDamp;
+      if (Math.abs(this.cutsceneTargetRoll) < 1e-4 && Math.abs(this.liveRoll) < 1e-4) {
+        this.liveRoll = 0;
+      }
+
+      // Rapid exponential spring-back for instant FOV slam punches
+      if (Math.abs(this.fovPunch) > 0.015) {
+        this.fovPunch *= Math.exp(-14.0 * dt);
+      } else {
+        this.fovPunch = 0;
+      }
+
+      // Physical camera-local translational + rotational roll micro-shake
       this._shakeOffset.set(0, 0, 0);
+      let shakeRoll = 0;
       if (this.shakeIntensity > 0.001) {
-        this.shakePhase += dt * 58;
-        const amp = this.shakeIntensity * 0.24;
-        this._shakeOffset.set(
-          Math.sin(this.shakePhase * 1.31) * amp,
-          Math.cos(this.shakePhase * 1.73) * amp * 0.85,
-          Math.sin(this.shakePhase * 0.97 + 1.4) * amp
+        this.shakePhase += dt * 66;
+        const p = this.shakePhase;
+        const amp = this.shakeIntensity * 0.28;
+
+        // Multi-harmonic impulse: heavy low-mid punch + crisp high-frequency micro-rattle
+        const sx = (Math.sin(p * 1.29) * 0.68 + Math.cos(p * 2.87) * 0.32) * amp;
+        const sy = (Math.cos(p * 1.67 + 0.4) * 0.64 + Math.sin(p * 3.41) * 0.36) * amp * 0.88;
+        const sz = Math.sin(p * 0.94 + 1.5) * amp * 0.48;
+
+        // Compute camera-local right & up axes with zero allocations
+        this._forward.subVectors(this.liveLookAt, this.livePos);
+        if (this._forward.lengthSq() > 1e-6) {
+          this._forward.normalize();
+          this._right.crossVectors(this._forward, this._worldUp);
+          if (this._right.lengthSq() < 1e-6) {
+            this._right.set(1, 0, 0);
+          } else {
+            this._right.normalize();
+          }
+          this._up.crossVectors(this._right, this._forward).normalize();
+        } else {
+          this._right.set(1, 0, 0);
+          this._up.set(0, 1, 0);
+          this._forward.set(0, 0, -1);
+        }
+
+        this._shakeOffset
+          .addScaledVector(this._right, sx)
+          .addScaledVector(this._up, sy)
+          .addScaledVector(this._forward, sz);
+
+        shakeRoll =
+          (Math.sin(p * 2.13) * 0.62 + Math.cos(p * 3.79 + 0.8) * 0.38) *
+          this.shakeIntensity *
+          0.055;
+
+        this.shakeIntensity = Math.max(
+          0,
+          this.shakeIntensity * Math.exp(-7.6 * dt) - dt * 0.06
         );
-        this.shakeIntensity = Math.max(0, this.shakeIntensity * Math.exp(-6.2 * dt) - dt * 0.08);
       }
 
       this._finalPos.copy(this.livePos).add(this._shakeOffset);
       camera.position.copy(this._finalPos);
       camera.lookAt(this.liveLookAt);
 
-      if (Math.abs(camera.fov - this.liveFov) > 0.02) {
-        camera.fov = this.liveFov;
+      const totalRoll = this.liveRoll + shakeRoll;
+      if (Math.abs(totalRoll) > 1e-4) {
+        this._rollQuat.setFromAxisAngle(this._axisZ, totalRoll);
+        camera.quaternion.multiply(this._rollQuat);
+      }
+
+      const effectiveFov = THREE.MathUtils.clamp(this.liveFov + this.fovPunch, 20, 82);
+      if (Math.abs(camera.fov - effectiveFov) > 0.02) {
+        camera.fov = effectiveFov;
         camera.updateProjectionMatrix();
       }
       return;
@@ -238,7 +321,7 @@ export class CameraRigController {
 
     // Normal mode (smooth return from cutscene, 2D/3D toggle, orientation flip, or reset)
     if (this.transitionActive) {
-      const damp = 1 - Math.exp(-7.0 * dt);
+      const damp = 1 - Math.exp(-7.5 * dt);
       const smoothWithoutClamp = this.mode === "2d";
 
       if (smoothWithoutClamp && controls) {
@@ -248,6 +331,10 @@ export class CameraRigController {
       this.livePos.copy(camera.position).lerp(this.restPos, damp);
       this.liveLookAt.lerp(this.restLookAt, damp);
       this.liveFov = camera.fov + (this.restFov - camera.fov) * damp;
+      this.liveRoll *= Math.exp(-10.0 * dt);
+      if (Math.abs(this.liveRoll) < 0.0005) {
+        this.liveRoll = 0;
+      }
 
       camera.position.copy(this.livePos);
 
@@ -258,6 +345,11 @@ export class CameraRigController {
         camera.lookAt(this.liveLookAt);
       }
 
+      if (Math.abs(this.liveRoll) > 0.0005) {
+        this._rollQuat.setFromAxisAngle(this._axisZ, this.liveRoll);
+        camera.quaternion.multiply(this._rollQuat);
+      }
+
       if (Math.abs(camera.fov - this.liveFov) > 0.02) {
         camera.fov = this.liveFov;
         camera.updateProjectionMatrix();
@@ -266,10 +358,12 @@ export class CameraRigController {
       const posDist = camera.position.distanceToSquared(this.restPos);
       const tgtDist = this.liveLookAt.distanceToSquared(this.restLookAt);
       const fovDiff = Math.abs(camera.fov - this.restFov);
-      if (posDist < 0.0004 && tgtDist < 0.0004 && fovDiff < 0.05) {
+      const rollDiff = Math.abs(this.liveRoll);
+      if (posDist < 0.0004 && tgtDist < 0.0004 && fovDiff < 0.05 && rollDiff < 0.001) {
         camera.position.copy(this.restPos);
         this.livePos.copy(this.restPos);
         this.liveLookAt.copy(this.restLookAt);
+        this.liveRoll = 0;
         camera.fov = this.restFov;
         camera.updateProjectionMatrix();
         if (controls) {

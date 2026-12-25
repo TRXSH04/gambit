@@ -1,13 +1,17 @@
 import * as THREE from "three";
 import type { VfxPoolAPI } from "@/types/kill";
 
-const MAX_SPARKS = 360;
-const MAX_FIRE = 240;
-const MAX_SMOKE = 220;
-const MAX_SHARDS = 260;
-const MAX_TRACERS = 120;
-const MAX_RINGS = 48;
-const MAX_CASINGS = 160;
+const MAX_SPARKS = 640;
+const MAX_FIRE = 420;
+const MAX_SMOKE = 320;
+const MAX_SHARDS = 440;
+const MAX_TRACERS = 200;
+const MAX_RINGS = 72;
+const MAX_CASINGS = 240;
+
+const FLASH_INTENSITY_MULTIPLIER = 3.5;
+const FLASH_DEFAULT_DISTANCE = 22;
+const FLASH_DECAY = 1.6;
 
 interface MovingParticle {
   active: boolean;
@@ -186,52 +190,21 @@ export class VfxPoolManager {
     this.root = new THREE.Group();
     this.root.name = "gambit-vfx-pool";
 
-    // 1. Sparks / Embers
-    const sparkGeom = new THREE.OctahedronGeometry(0.06, 0);
+    // 1. Sparks / Hot Embers (high-luminance additive bloom feel)
+    const sparkGeom = new THREE.OctahedronGeometry(0.072, 0);
     const sparkMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.95,
+      opacity: 1.0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
     });
     this.sparkMesh = this.initInstancedMesh(sparkGeom, sparkMat, MAX_SPARKS);
 
-    // 2. Fireballs / Explosions
-    const fireGeom = new THREE.IcosahedronGeometry(0.28, 1);
+    // 2. Fireballs / Explosions (vivid overbright additive core)
+    const fireGeom = new THREE.IcosahedronGeometry(0.32, 1);
     const fireMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.86,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
-    });
-    this.fireMesh = this.initInstancedMesh(fireGeom, fireMat, MAX_FIRE);
-
-    // 3. Smoke Puffs
-    const smokeGeom = new THREE.IcosahedronGeometry(0.32, 1);
-    const smokeMat = new THREE.MeshLambertMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.44,
-      depthWrite: false,
-    });
-    this.smokeMesh = this.initInstancedMesh(smokeGeom, smokeMat, MAX_SMOKE);
-
-    // 4. Shatter Debris Shards
-    const shardGeom = new THREE.TetrahedronGeometry(0.11, 0);
-    const shardMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.34,
-      metalness: 0.16,
-    });
-    this.shardMesh = this.initInstancedMesh(shardGeom, shardMat, MAX_SHARDS);
-
-    // 5. Bullet Tracers / Beams (unit cylinder along Y, diameter 1)
-    const tracerGeom = new THREE.CylinderGeometry(0.5, 0.5, 1.0, 6, 1);
-    const tracerMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
       opacity: 0.94,
@@ -239,14 +212,45 @@ export class VfxPoolManager {
       depthWrite: false,
       toneMapped: false,
     });
+    this.fireMesh = this.initInstancedMesh(fireGeom, fireMat, MAX_FIRE);
+
+    // 3. Smoke Puffs
+    const smokeGeom = new THREE.IcosahedronGeometry(0.35, 1);
+    const smokeMat = new THREE.MeshLambertMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+    });
+    this.smokeMesh = this.initInstancedMesh(smokeGeom, smokeMat, MAX_SMOKE);
+
+    // 4. Shatter Debris Shards (catches studio PMREM reflections & impact flashLight)
+    const shardGeom = new THREE.TetrahedronGeometry(0.12, 0);
+    const shardMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.28,
+      metalness: 0.22,
+    });
+    this.shardMesh = this.initInstancedMesh(shardGeom, shardMat, MAX_SHARDS);
+
+    // 5. Bullet Tracers / Beams (unit cylinder along Y, razor-bright additive glow)
+    const tracerGeom = new THREE.CylinderGeometry(0.58, 0.58, 1.0, 6, 1);
+    const tracerMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 1.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
     this.tracerMesh = this.initInstancedMesh(tracerGeom, tracerMat, MAX_TRACERS);
 
-    // 6. Shockwave Rings (unit torus in XY plane; rotated to match normal)
-    const ringGeom = new THREE.TorusGeometry(1.0, 0.065, 8, 32);
+    // 6. Shockwave Rings (unit torus in XY plane; thick luminous additive band)
+    const ringGeom = new THREE.TorusGeometry(1.0, 0.082, 8, 36);
     const ringMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
@@ -254,16 +258,21 @@ export class VfxPoolManager {
     this.ringMesh = this.initInstancedMesh(ringGeom, ringMat, MAX_RINGS);
 
     // 7. Spinning Brass Casings
-    const casingGeom = new THREE.CylinderGeometry(0.018, 0.018, 0.065, 6);
+    const casingGeom = new THREE.CylinderGeometry(0.019, 0.019, 0.068, 6);
     const casingMat = new THREE.MeshStandardMaterial({
-      color: 0xf0c95c,
-      metalness: 0.88,
-      roughness: 0.24,
+      color: 0xf7d36a,
+      metalness: 0.92,
+      roughness: 0.18,
     });
     this.casingMesh = this.initInstancedMesh(casingGeom, casingMat, MAX_CASINGS);
 
-    // Single pooled non-shadow-casting PointLight for flashes/explosions
-    this.pointLight = new THREE.PointLight(0xffffff, 0, 8, 2);
+    // Single pooled non-shadow-casting PointLight scaled to physically illuminate the full 8x8 board
+    this.pointLight = new THREE.PointLight(
+      0xffffff,
+      0,
+      FLASH_DEFAULT_DISTANCE,
+      FLASH_DECAY
+    );
     this.pointLight.castShadow = false;
     this.pointLight.position.set(0, -100, 0);
 
@@ -323,7 +332,7 @@ export class VfxPoolManager {
     vel: THREE.Vector3,
     color: string,
     size = 1,
-    life = 0.45
+    life = 0.48
   ): void {
     const idx = this.sparkCursor;
     this.sparkCursor = (idx + 1) % MAX_SPARKS;
@@ -346,7 +355,7 @@ export class VfxPoolManager {
     p.age = 0;
     p.life = Math.max(0.04, life);
 
-    this._color.set(color);
+    this._color.set(color).multiplyScalar(1.65);
     this.sparkMesh.setColorAt(idx, this._color);
     if (this.sparkMesh.instanceColor) this.sparkMesh.instanceColor.needsUpdate = true;
   }
@@ -355,7 +364,7 @@ export class VfxPoolManager {
     pos: THREE.Vector3,
     vel: THREE.Vector3,
     size = 1,
-    life = 0.55,
+    life = 0.58,
     color = "#ff7b24"
   ): void {
     const idx = this.fireCursor;
@@ -372,14 +381,14 @@ export class VfxPoolManager {
     p.rx = Math.random() * Math.PI * 2;
     p.ry = Math.random() * Math.PI * 2;
     p.rz = Math.random() * Math.PI * 2;
-    p.avx = (Math.random() - 0.5) * 5;
-    p.avy = (Math.random() - 0.5) * 5;
-    p.avz = (Math.random() - 0.5) * 5;
+    p.avx = (Math.random() - 0.5) * 5.5;
+    p.avy = (Math.random() - 0.5) * 5.5;
+    p.avz = (Math.random() - 0.5) * 5.5;
     p.size = size;
     p.age = 0;
     p.life = Math.max(0.05, life);
 
-    this._color.set(color);
+    this._color.set(color).multiplyScalar(1.5);
     this.fireMesh.setColorAt(idx, this._color);
     if (this.fireMesh.instanceColor) this.fireMesh.instanceColor.needsUpdate = true;
   }
@@ -388,7 +397,7 @@ export class VfxPoolManager {
     pos: THREE.Vector3,
     vel: THREE.Vector3,
     size = 1,
-    life = 0.9,
+    life = 0.95,
     color = "#6e737d"
   ): void {
     const idx = this.smokeCursor;
@@ -422,7 +431,7 @@ export class VfxPoolManager {
     vel: THREE.Vector3,
     color: string,
     size = 1,
-    life = 1.4
+    life = 1.45
   ): void {
     const idx = this.shardCursor;
     this.shardCursor = (idx + 1) % MAX_SHARDS;
@@ -454,8 +463,8 @@ export class VfxPoolManager {
     from: THREE.Vector3,
     to: THREE.Vector3,
     color: string,
-    thickness = 0.045,
-    life = 0.14
+    thickness = 0.048,
+    life = 0.15
   ): void {
     const idx = this.tracerCursor;
     this.tracerCursor = (idx + 1) % MAX_TRACERS;
@@ -484,7 +493,7 @@ export class VfxPoolManager {
     tr.qz = this._quat.z;
     tr.qw = this._quat.w;
 
-    this._color.set(color);
+    this._color.set(color).multiplyScalar(1.85);
     this.tracerMesh.setColorAt(idx, this._color);
     if (this.tracerMesh.instanceColor) this.tracerMesh.instanceColor.needsUpdate = true;
   }
@@ -494,7 +503,7 @@ export class VfxPoolManager {
     color: string,
     startRadius = 0.2,
     endRadius = 2.2,
-    life = 0.55,
+    life = 0.58,
     normal?: THREE.Vector3
   ): void {
     const idx = this.ringCursor;
@@ -521,12 +530,12 @@ export class VfxPoolManager {
     r.qz = this._quat.z;
     r.qw = this._quat.w;
 
-    this._color.set(color);
+    this._color.set(color).multiplyScalar(1.7);
     this.ringMesh.setColorAt(idx, this._color);
     if (this.ringMesh.instanceColor) this.ringMesh.instanceColor.needsUpdate = true;
   }
 
-  private spawnCasing(pos: THREE.Vector3, vel: THREE.Vector3, life = 1.2): void {
+  private spawnCasing(pos: THREE.Vector3, vel: THREE.Vector3, life = 1.25): void {
     const idx = this.casingCursor;
     this.casingCursor = (idx + 1) % MAX_CASINGS;
     const c = this.casings[idx];
@@ -553,14 +562,16 @@ export class VfxPoolManager {
     pos: THREE.Vector3,
     color: string,
     intensity: number,
-    distance = 9,
-    life = 0.25
+    distance = FLASH_DEFAULT_DISTANCE,
+    life = 0.28
   ): void {
+    const boostedPeak = Math.max(0, intensity) * FLASH_INTENSITY_MULTIPLIER;
     this.pointLight.position.copy(pos);
     this.pointLight.color.set(color);
-    this.pointLight.distance = distance;
-    this.pointLight.intensity = intensity;
-    this.lightPeakIntensity = intensity;
+    this.pointLight.distance = Math.max(FLASH_DEFAULT_DISTANCE, distance);
+    this.pointLight.decay = FLASH_DECAY;
+    this.pointLight.intensity = boostedPeak;
+    this.lightPeakIntensity = boostedPeak;
     this.lightAge = 0;
     this.lightLife = Math.max(0.03, life);
   }
@@ -568,7 +579,7 @@ export class VfxPoolManager {
   public update(dt: number): void {
     if (dt <= 0) return;
 
-    // Pooled flash PointLight decay
+    // Pooled flash PointLight decay (broad board illumination envelope)
     if (this.lightLife > 0) {
       this.lightAge += dt;
       if (this.lightAge >= this.lightLife) {
@@ -576,11 +587,11 @@ export class VfxPoolManager {
         this.lightLife = 0;
       } else {
         const k = 1 - this.lightAge / this.lightLife;
-        this.pointLight.intensity = this.lightPeakIntensity * k * k;
+        this.pointLight.intensity = this.lightPeakIntensity * k * Math.sqrt(k);
       }
     }
 
-    // 1. Sparks
+    // 1. Sparks (velocity-aligned hot streaks for intense impact energy)
     if (this.activeSparks > 0) {
       let dirty = false;
       for (let i = 0; i < MAX_SPARKS; i++) {
@@ -595,7 +606,7 @@ export class VfxPoolManager {
           continue;
         }
         p.vy -= 12.0 * dt;
-        const drag = Math.max(0, 1 - 1.4 * dt);
+        const drag = Math.max(0, 1 - 1.35 * dt);
         p.vx *= drag;
         p.vz *= drag;
         p.px += p.vx * dt;
@@ -603,20 +614,30 @@ export class VfxPoolManager {
         p.pz += p.vz * dt;
         if (p.py < 0.02) {
           p.py = 0.02;
-          p.vy = Math.abs(p.vy) * 0.35;
-          p.vx *= 0.72;
-          p.vz *= 0.72;
+          p.vy = Math.abs(p.vy) * 0.38;
+          p.vx *= 0.74;
+          p.vz *= 0.74;
         }
         p.rx += p.avx * dt;
         p.ry += p.avy * dt;
         p.rz += p.avz * dt;
 
         const fade = 1 - p.age / p.life;
-        const s = p.size * (0.25 + fade * 0.95);
+        const s = p.size * (0.28 + fade * 1.02);
         this._pos.set(p.px, p.py, p.pz);
-        this._euler.set(p.rx, p.ry, p.rz);
-        this._quat.setFromEuler(this._euler);
-        this._scale.set(s, s * 1.45, s);
+
+        const speedSq = p.vx * p.vx + p.vy * p.vy + p.vz * p.vz;
+        if (speedSq > 0.16) {
+          const invSpeed = 1 / Math.sqrt(speedSq);
+          this._dir.set(p.vx * invSpeed, p.vy * invSpeed, p.vz * invSpeed);
+          this._quat.setFromUnitVectors(this._upY, this._dir);
+          const stretch = Math.min(3.4, 1.5 + Math.sqrt(speedSq) * 0.22);
+          this._scale.set(s * 0.85, s * stretch, s * 0.85);
+        } else {
+          this._euler.set(p.rx, p.ry, p.rz);
+          this._quat.setFromEuler(this._euler);
+          this._scale.set(s, s * 1.4, s);
+        }
         this._mat.compose(this._pos, this._quat, this._scale);
         this.sparkMesh.setMatrixAt(i, this._mat);
       }
@@ -637,8 +658,8 @@ export class VfxPoolManager {
           this.fireMesh.setMatrixAt(i, this._zeroMat);
           continue;
         }
-        p.vy += 1.8 * dt;
-        const drag = Math.max(0, 1 - 1.6 * dt);
+        p.vy += 1.9 * dt;
+        const drag = Math.max(0, 1 - 1.55 * dt);
         p.vx *= drag;
         p.vz *= drag;
         p.px += p.vx * dt;
@@ -650,7 +671,7 @@ export class VfxPoolManager {
 
         const u = p.age / p.life;
         const envelope = Math.sin(u * Math.PI);
-        const s = p.size * (0.35 + envelope * 1.15);
+        const s = p.size * (0.4 + envelope * 1.28);
         this._pos.set(p.px, p.py, p.pz);
         this._euler.set(p.rx, p.ry, p.rz);
         this._quat.setFromEuler(this._euler);
@@ -675,8 +696,8 @@ export class VfxPoolManager {
           this.smokeMesh.setMatrixAt(i, this._zeroMat);
           continue;
         }
-        p.vy += 0.9 * dt;
-        const drag = Math.max(0, 1 - 1.8 * dt);
+        p.vy += 0.92 * dt;
+        const drag = Math.max(0, 1 - 1.75 * dt);
         p.vx *= drag;
         p.vz *= drag;
         p.px += p.vx * dt;
@@ -687,7 +708,7 @@ export class VfxPoolManager {
         p.rz += p.avz * dt;
 
         const u = p.age / p.life;
-        const grow = u < 0.7 ? 0.45 + (u / 0.7) * 1.25 : 1.7 * (1 - (u - 0.7) / 0.3);
+        const grow = u < 0.7 ? 0.45 + (u / 0.7) * 1.32 : 1.77 * (1 - (u - 0.7) / 0.3);
         const s = Math.max(0.001, p.size * grow);
         this._pos.set(p.px, p.py, p.pz);
         this._euler.set(p.rx, p.ry, p.rz);
@@ -762,7 +783,7 @@ export class VfxPoolManager {
           continue;
         }
         const fade = 1 - tr.age / tr.life;
-        const w = Math.max(0.001, tr.thickness * fade);
+        const w = Math.max(0.001, tr.thickness * (0.25 + fade * 0.9));
         this._pos.set(tr.mx, tr.my, tr.mz);
         this._quat.set(tr.qx, tr.qy, tr.qz, tr.qw);
         this._scale.set(w, tr.length, w);
@@ -792,7 +813,7 @@ export class VfxPoolManager {
         const fade = Math.max(0.001, 1 - u);
         this._pos.set(r.px, r.py, r.pz);
         this._quat.set(r.qx, r.qy, r.qz, r.qw);
-        this._scale.set(radius, radius, Math.max(0.02, radius * 0.35 * fade));
+        this._scale.set(radius, radius, Math.max(0.025, radius * 0.42 * fade));
         this._mat.compose(this._pos, this._quat, this._scale);
         this.ringMesh.setMatrixAt(i, this._mat);
       }

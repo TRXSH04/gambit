@@ -3,7 +3,7 @@
 import React, { useEffect } from "react";
 import { X } from "lucide-react";
 import type { PieceColor, PieceType } from "@/types/chess";
-import { PIECE_GLYPHS } from "./uiHelpers";
+import { ChessPiece2D } from "./ChessPiece2D";
 
 interface PromotionModalProps {
   open: boolean;
@@ -85,9 +85,11 @@ export const PromotionModal = React.memo(function PromotionModal({
               onClick={() => onSelect(c.type)}
               className="surface-nested rounded-2xl py-3.5 px-2 flex flex-col items-center gap-1.5 transition-all hover:border-[color:var(--main-color)] active:scale-95"
             >
-              <span className="text-3xl leading-none" aria-hidden>
-                {PIECE_GLYPHS[color][c.type]}
-              </span>
+              <ChessPiece2D
+                type={c.type}
+                color={color}
+                className="w-10 h-10"
+              />
               <span className="text-xs font-medium">{c.label}</span>
               <span className="text-[10px] font-mono-num text-sub">{c.keyHint}</span>
             </button>

@@ -106,12 +106,29 @@ class ProceduralSoundEngine {
       this.unlock();
       if (this.ctx && this.ctx.state === "running") {
         window.removeEventListener("pointerdown", handleGesture, true);
+        window.removeEventListener("touchstart", handleGesture, true);
         window.removeEventListener("keydown", handleGesture, true);
       }
     };
 
     window.addEventListener("pointerdown", handleGesture, true);
+    window.addEventListener("touchstart", handleGesture, { capture: true, passive: true });
     window.addEventListener("keydown", handleGesture, true);
+  }
+
+  public vibrate(pattern: number | number[]): void {
+    this.hydrateFromStorage();
+    if (this.muted) return;
+    if (
+      typeof navigator !== "undefined" &&
+      typeof navigator.vibrate === "function"
+    ) {
+      try {
+        navigator.vibrate(pattern);
+      } catch {
+        // ignore vibration errors
+      }
+    }
   }
 
   private ensureContext(): AudioContext | null {
@@ -1301,4 +1318,8 @@ export const soundEngine = new ProceduralSoundEngine();
 
 export function playSfx(cue: string, gain?: number): void {
   soundEngine.playSfx(cue, gain);
+}
+
+export function vibrate(pattern: number | number[]): void {
+  soundEngine.vibrate(pattern);
 }

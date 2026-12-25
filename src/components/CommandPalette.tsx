@@ -17,6 +17,8 @@ import {
   FlipVertical2,
   FlaskConical,
   Handshake,
+  Maximize2,
+  Minimize2,
   Palette,
   Play,
   RotateCcw,
@@ -74,7 +76,9 @@ interface CommandPaletteProps {
   onRevertThemePreview: () => void;
   onSelectTheme: (theme: ThemeDefinition) => void;
   cameraMode: CameraMode;
+  isFullscreen: boolean;
   onToggleCameraMode: () => void;
+  onToggleFullscreen: () => void;
   onResetCamera: () => void;
   onFlipBoard: () => void;
   muted: boolean;
@@ -121,7 +125,9 @@ export const CommandPalette = React.memo(function CommandPalette({
   onRevertThemePreview,
   onSelectTheme,
   cameraMode,
+  isFullscreen,
   onToggleCameraMode,
+  onToggleFullscreen,
   onResetCamera,
   onFlipBoard,
   muted,
@@ -151,18 +157,31 @@ export const CommandPalette = React.memo(function CommandPalette({
 
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const wasOpenRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  const onPreviewThemeRef = useRef(onPreviewTheme);
+  const onRevertThemePreviewRef = useRef(onRevertThemePreview);
+
+  onCloseRef.current = onClose;
+  onPreviewThemeRef.current = onPreviewTheme;
+  onRevertThemePreviewRef.current = onRevertThemePreview;
 
   useEffect(() => {
-    if (open) {
+    const justOpened = open && !wasOpenRef.current;
+    const justClosed = !open && wasOpenRef.current;
+    wasOpenRef.current = open;
+
+    if (justOpened) {
       setMenu("root");
       setQuery("");
       setSelectedIndex(0);
       const raf = requestAnimationFrame(() => inputRef.current?.focus());
       return () => cancelAnimationFrame(raf);
-    } else {
-      onRevertThemePreview();
     }
-  }, [open, onRevertThemePreview]);
+    if (justClosed) {
+      onRevertThemePreviewRef.current();
+    }
+  }, [open]);
 
   const orderedThemes = useMemo(() => {
     return [...ALL_THEMES].sort((a, b) => {
@@ -297,6 +316,25 @@ export const CommandPalette = React.memo(function CommandPalette({
         },
       },
       {
+        id: "cam-fullscreen",
+        group: "Camera",
+        label: isFullscreen
+          ? "Exit Fullscreen Mode"
+          : "Enter Fullscreen Mode",
+        searchText:
+          "fullscreen toggle maximize minimize expand zen focus board screen",
+        hint: isFullscreen ? "on" : "off",
+        icon: isFullscreen ? (
+          <Minimize2 className="w-3.5 h-3.5" />
+        ) : (
+          <Maximize2 className="w-3.5 h-3.5" />
+        ),
+        action: () => {
+          onToggleFullscreen();
+          onClose();
+        },
+      },
+      {
         id: "cam-reset",
         group: "Camera",
         label: "Reset Camera",
@@ -319,7 +357,15 @@ export const CommandPalette = React.memo(function CommandPalette({
         },
       },
     ],
-    [cameraMode, onToggleCameraMode, onResetCamera, onFlipBoard, onClose]
+    [
+      cameraMode,
+      isFullscreen,
+      onToggleCameraMode,
+      onToggleFullscreen,
+      onResetCamera,
+      onFlipBoard,
+      onClose,
+    ]
   );
 
   const audioCommands: CommandItem[] = useMemo(
@@ -547,8 +593,8 @@ export const CommandPalette = React.memo(function CommandPalette({
       {
         id: "cat-camera",
         label: "Camera & Board...",
-        searchText: "camera 2d 3d reset flip board",
-        hint: cameraMode.toUpperCase(),
+        searchText: "camera 2d 3d reset flip board fullscreen",
+        hint: isFullscreen ? "fullscreen" : cameraMode.toUpperCase(),
         icon: <Camera className="w-3.5 h-3.5" />,
         hasChildren: true,
         action: () => {
@@ -623,6 +669,7 @@ export const CommandPalette = React.memo(function CommandPalette({
       currentTheme.label,
       activeMode,
       cameraMode,
+      isFullscreen,
       muted,
       volume,
       audioIntensity,
@@ -703,11 +750,11 @@ export const CommandPalette = React.memo(function CommandPalette({
     if (!open) return;
     const item = filtered[selectedIndex];
     if (item?.themePreview) {
-      onPreviewTheme(item.themePreview);
+      onPreviewThemeRef.current(item.themePreview);
     } else {
-      onRevertThemePreview();
+      onRevertThemePreviewRef.current();
     }
-  }, [open, selectedIndex, filtered, onPreviewTheme, onRevertThemePreview]);
+  }, [open, selectedIndex, filtered]);
 
   useEffect(() => {
     const container = listRef.current;
@@ -724,13 +771,13 @@ export const CommandPalette = React.memo(function CommandPalette({
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      onRevertThemePreview();
+      onRevertThemePreviewRef.current();
       if (menu !== "root") {
         setMenu("root");
         setQuery("");
         setSelectedIndex(0);
       } else {
-        onClose();
+        onCloseRef.current();
       }
       return;
     }
@@ -811,7 +858,7 @@ export const CommandPalette = React.memo(function CommandPalette({
                 ? "Search commands, 188 themes, camera, modes..."
                 : `Search ${menu}...`
             }
-            className="w-full bg-transparent outline-none text-sm font-mono-num placeholder:opacity-50"
+            className="w-full bg-transparent outline-none text-base sm:text-sm font-mono-num placeholder:opacity-50"
             style={{ color: "var(--text-color)" }}
           />
 

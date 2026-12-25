@@ -84,6 +84,9 @@ export function loadCameraMode(): CameraMode {
   } catch {
     // ignore
   }
+  if (typeof window !== "undefined" && window.innerWidth < 768) {
+    return "2d";
+  }
   return "3d";
 }
 

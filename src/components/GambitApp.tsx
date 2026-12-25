@@ -15,6 +15,8 @@ import {
   Crosshair,
   FlaskConical,
   Grid2x2,
+  Maximize2,
+  Minimize2,
   Play,
   Settings,
   Terminal,
@@ -72,6 +74,8 @@ import {
 import { useBotWorker } from "@/ai/useBotWorker";
 import { soundEngine } from "@/audio/soundEngine";
 import type { ChessSceneProps } from "@/engine/ChessScene";
+import { useFullscreenMatch } from "@/hooks/useFullscreenMatch";
+import { Board2D } from "./Board2D";
 import { KillFeedOverlay, type HudCueInstance } from "./KillFeedOverlay";
 import { ThemeSwitcherModal } from "./ThemeSwitcherModal";
 import { CommandPalette } from "./CommandPalette";
@@ -81,6 +85,13 @@ import { OnlineLobbyPanel } from "./OnlineLobbyPanel";
 import { MatchSidebar } from "./MatchSidebar";
 import { KillLabPanel } from "./KillLabPanel";
 import { MatchResultModal } from "./MatchResultModal";
+import {
+  FullscreenControlBar,
+  MobileBottomNav,
+  MobileMatchActionBar,
+  MobilePlayerBar,
+  MovesRoomDrawer,
+} from "./MobileMatchChrome";
 import {
   loadAutoFlipLocal,
   loadCameraMode,
@@ -292,7 +303,9 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
   const [audioIntensity, setAudioIntensity] =
     useState<AudioIntensityMode>("unhinged");
 
-  // ---- Modals & Toast ----
+  // ---- Modals, Drawer, Fullscreen & Toast ----
+  const { isFullscreen, toggleFullscreen, exitFullscreen } = useFullscreenMatch();
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -332,7 +345,12 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
   const [transportStatus, setTransportStatus] =
     useState<SyncTransportStatus>("connecting");
   const [copiedLink, setCopiedLink] = useState(false);
-  const [clockNow, setClockNow] = useState<number>(() => Date.now());
+  const [optimisticMove, setOptimisticMove] = useState<{
+    fen: string;
+    lastMove: { from: Square; to: Square };
+    basedOnVersion: number;
+  } | null>(null);
+  const optimisticSoundVersionRef = useRef<number | null>(null);
   const prevOnlineMoveCountRef = useRef(0);
   const prevOnlinePhaseRef = useRef<RoomState["status"]["phase"] | null>(null);
   const clientIdRef = useRef<string>("ssr");
@@ -504,6 +522,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
       const intensity = Math.max(0.2, Math.min(1.4, cue.intensity ?? 0.85));
       const durationMs = Math.max(120, Math.min(900, cue.durationMs ?? 340));
       setStageShake({ nonce, intensity, durationMs });
+      soundEngine.vibrate([30, 20, 60]);
       if (stageShakeTimerRef.current) {
         clearTimeout(stageShakeTimerRef.current);
       }
@@ -546,6 +565,9 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
       const resolvedRole = incomingRole ?? myRole;
       if (incomingRole) setMyRole(incomingRole);
 
+      setOptimisticMove((prev) =>
+        prev && incoming.version > prev.basedOnVersion ? null : prev
+      );
       setRoom(incoming);
 
       // Detect newly arrived cutscene (deduped by id; only play when viewing Play mode)
@@ -553,10 +575,18 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
       if (modeRef.current === "play") {
         if (incomingCut && !playedCutsceneIdsRef.current.has(incomingCut.id)) {
           playedCutsceneIdsRef.current.add(incomingCut.id);
+          optimisticSoundVersionRef.current = null;
           setActiveCutscene(incomingCut);
         } else if (incoming.moves.length > prevOnlineMoveCountRef.current) {
-          // Calm non-capture move sound
-          soundEngine.playSfx("move_wood", 0.9);
+          const alreadyPlayedOptimistic =
+            optimisticSoundVersionRef.current !== null &&
+            incoming.version > optimisticSoundVersionRef.current;
+          if (alreadyPlayedOptimistic) {
+            optimisticSoundVersionRef.current = null;
+          } else {
+            // Calm non-capture move sound
+            soundEngine.playSfx("move_wood", 0.9);
+          }
           if (incoming.status.inCheck) {
             soundEngine.playSfx("check_alert", 0.8);
           }
@@ -653,20 +683,6 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     return unsubscribe;
   }, [activeRoomCode, applyIncomingRoom]);
 
-  // Live clock display ticker for active timed online matches
-  const onlineClockTicking = Boolean(
-    mode === "play" &&
-      room &&
-      room.status.phase === "playing" &&
-      room.clocks.initialMs !== null
-  );
-  useEffect(() => {
-    if (!onlineClockTicking) return;
-    setClockNow(Date.now());
-    const id = window.setInterval(() => setClockNow(Date.now()), 120);
-    return () => window.clearInterval(id);
-  }, [onlineClockTicking]);
-
   // ---- Online Room Actions ----
   const handleCreateRoom = useCallback(
     async (
@@ -688,6 +704,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
         setMyRole(res.role);
         setOrientation(res.role === "b" ? "b" : "w");
         setSelectedSquare(null);
+        setOptimisticMove(null);
         setMode("play");
         if (typeof window !== "undefined") {
           window.history.replaceState(
@@ -727,6 +744,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
         setMyRole(res.role);
         setOrientation(res.role === "b" ? "b" : "w");
         setSelectedSquare(null);
+        setOptimisticMove(null);
         setMode("play");
         if (typeof window !== "undefined") {
           window.history.replaceState(null, "", `/r/${clean}`);
@@ -745,8 +763,10 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     setMyRole("spectator");
     setRoomError(null);
     setSelectedSquare(null);
+    setOptimisticMove(null);
     setActiveCutscene(null);
     setResultModalOpen(false);
+    setDrawerOpen(false);
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/r/")) {
       window.history.replaceState(null, "", "/");
     }
@@ -894,12 +914,14 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
       }
 
       if (cutscene) {
+        soundEngine.vibrate(8);
         setActiveCutscene(cutscene);
         if (nextStatus.phase === "ended") {
           pendingResultOpenRef.current = true;
         }
       } else {
         soundEngine.playSfx("move_wood", 0.9);
+        soundEngine.vibrate(8);
         if (nextStatus.inCheck) {
           soundEngine.playSfx("check_alert", 0.8);
         }
@@ -987,19 +1009,39 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
   ]);
 
   // ---- Derived Active Board State ----
+  const activeOptimistic =
+    mode === "play" &&
+    room !== null &&
+    optimisticMove !== null &&
+    room.version === optimisticMove.basedOnVersion
+      ? optimisticMove
+      : null;
+
   const activeFen = useMemo(() => {
-    if (mode === "play") return room?.fen ?? INITIAL_FEN;
+    if (mode === "play") {
+      if (activeOptimistic) return activeOptimistic.fen;
+      return room?.fen ?? INITIAL_FEN;
+    }
     if (mode === "bot") return botGame.fen;
     if (mode === "local") return localGame.fen;
     return labFen;
-  }, [mode, room?.fen, botGame.fen, localGame.fen, labFen]);
+  }, [mode, activeOptimistic, room?.fen, botGame.fen, localGame.fen, labFen]);
 
   const activeLastMove = useMemo(() => {
-    if (mode === "play") return room?.lastMove ?? null;
+    if (mode === "play") {
+      if (activeOptimistic) return activeOptimistic.lastMove;
+      return room?.lastMove ?? null;
+    }
     if (mode === "bot") return botGame.lastMove;
     if (mode === "local") return localGame.lastMove;
     return null;
-  }, [mode, room?.lastMove, botGame.lastMove, localGame.lastMove]);
+  }, [
+    mode,
+    activeOptimistic,
+    room?.lastMove,
+    botGame.lastMove,
+    localGame.lastMove,
+  ]);
 
   const activeCheckSquare = useMemo(
     () => (mode === "lab" ? null : findKingInCheckSquare(activeFen)),
@@ -1011,6 +1053,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     if (mode === "lab") return false;
     if (mode === "play") {
       if (!room || room.status.phase !== "playing") return false;
+      if (activeOptimistic) return false;
       return myRole === room.status.turn;
     }
     if (mode === "bot") {
@@ -1025,6 +1068,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     activeCutscene,
     mode,
     room,
+    activeOptimistic,
     myRole,
     botGame.status.phase,
     botGame.status.turn,
@@ -1051,12 +1095,35 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
       setSelectedSquare(null);
       if (mode === "play") {
         if (!room) return;
+        const baseVersion = room.version;
+        let preferredKillId: KillId | "random" = "random";
         try {
           const chess = new Chess(room.fen);
           const piece = chess.get(from);
-          const preferredKillId = piece
+          preferredKillId = piece
             ? loadout[piece.type as PieceType]
             : "random";
+          const localPlayed = chess.move({ from, to, promotion });
+          if (localPlayed) {
+            setOptimisticMove({
+              fen: chess.fen(),
+              lastMove: { from, to },
+              basedOnVersion: baseVersion,
+            });
+            soundEngine.vibrate(8);
+            const isCapture = Boolean(localPlayed.captured);
+            const isPromo = Boolean(localPlayed.promotion);
+            const isMate = chess.isCheckmate();
+            if (!isCapture && !isPromo && !isMate) {
+              soundEngine.playSfx("move_wood", 0.9);
+              optimisticSoundVersionRef.current = baseVersion;
+            }
+          }
+        } catch {
+          // Let authoritative server validate if local check fails
+        }
+
+        try {
           const res = await submitRoomMove(room.code, {
             from,
             to,
@@ -1066,6 +1133,8 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
           });
           applyIncomingRoom(res.room);
         } catch (err: unknown) {
+          setOptimisticMove(null);
+          optimisticSoundVersionRef.current = null;
           showToast(
             err instanceof Error ? err.message : "Illegal move",
             true
@@ -1079,6 +1148,37 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
       }
     },
     [mode, room, loadout, applyIncomingRoom, applyOfflineMove, showToast]
+  );
+
+  const handleMoveDrop = useCallback(
+    (from: Square, to: Square) => {
+      if (!canInteractBoard || from === to) return;
+      soundEngine.unlock();
+
+      let chess: Chess;
+      try {
+        chess = new Chess(activeFen);
+      } catch {
+        return;
+      }
+
+      const legal = chess.moves({ square: from, verbose: true });
+      const matching = legal.filter((m) => m.to === to);
+      if (matching.length === 0) return;
+
+      const needsPromo = matching.some((m) => Boolean(m.promotion));
+      if (needsPromo) {
+        setSelectedSquare(null);
+        setPendingPromotion({
+          from,
+          to,
+          color: chess.turn() as PieceColor,
+        });
+      } else {
+        void executeMove(from, to);
+      }
+    },
+    [canInteractBoard, activeFen, executeMove]
   );
 
   const handleSquareClick = useCallback(
@@ -1130,10 +1230,36 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
   const handleSelectMode = useCallback((nextMode: GameMode) => {
     setMode(nextMode);
     setSelectedSquare(null);
+    setOptimisticMove(null);
     setResultModalOpen(false);
     setActiveCutscene(null);
+    setDrawerOpen(false);
     soundEngine.playSfx("ui_tick", 0.45);
   }, []);
+
+  // ---- Stable Modal / Drawer Callbacks (prevents modal effect resets) ----
+  const handleCloseThemeModal = useCallback(() => setThemeModalOpen(false), []);
+  const handleOpenThemeModal = useCallback(() => setThemeModalOpen(true), []);
+  const handleCloseCmd = useCallback(() => setCmdOpen(false), []);
+  const handleOpenCmd = useCallback(() => setCmdOpen(true), []);
+  const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
+  const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
+  const handleCloseResultModal = useCallback(() => setResultModalOpen(false), []);
+  const handleOpenDrawer = useCallback(() => setDrawerOpen(true), []);
+  const handleCloseDrawer = useCallback(() => setDrawerOpen(false), []);
+  const handleCancelPromotion = useCallback(() => setPendingPromotion(null), []);
+  const handleSelectPromotion = useCallback(
+    (piece: Extract<PieceType, "q" | "r" | "b" | "n">) => {
+      if (!pendingPromotion) return;
+      const { from, to } = pendingPromotion;
+      setPendingPromotion(null);
+      void executeMove(from, to, piece);
+    },
+    [pendingPromotion, executeMove]
+  );
+  const handleQuickCreateOnline = useCallback(() => {
+    void handleCreateRoom("5+0", "random");
+  }, [handleCreateRoom]);
 
   const handleStartNewBotGame = useCallback(
     (nextDiff?: BotDifficulty, nextColor?: PieceColor) => {
@@ -1150,6 +1276,27 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
       setMode("bot");
     },
     [botDifficulty, playerColorBot]
+  );
+
+  const handleQuickStartBot = useCallback(
+    (diff: BotDifficulty) => {
+      handleStartNewBotGame(diff, playerColorBot);
+    },
+    [handleStartNewBotGame, playerColorBot]
+  );
+
+  const handleChangeBotDifficulty = useCallback(
+    (d: BotDifficulty) => {
+      handleStartNewBotGame(d, playerColorBot);
+    },
+    [handleStartNewBotGame, playerColorBot]
+  );
+
+  const handleChangeBotColor = useCallback(
+    (c: PieceColor) => {
+      handleStartNewBotGame(botDifficulty, c);
+    },
+    [handleStartNewBotGame, botDifficulty]
   );
 
   const handleStartNewLocalGame = useCallback(() => {
@@ -1372,9 +1519,11 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
           themeModalOpen ||
           settingsOpen ||
           resultModalOpen ||
-          cmdOpen
+          cmdOpen ||
+          drawerOpen ||
+          isFullscreen
         ) {
-          // Each open modal handles closing itself cleanly
+          // Each open modal, drawer, or fullscreen mode handles Escape cleanly
           return;
         }
         e.preventDefault();
@@ -1406,34 +1555,12 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     settingsOpen,
     resultModalOpen,
     cmdOpen,
+    drawerOpen,
+    isFullscreen,
     activeCutscene,
   ]);
 
-  // ---- Compute Live Clocks & Sidebar Display Props ----
-  const onlineClockDisplay = useMemo(() => {
-    if (!room || room.clocks.initialMs === null) {
-      return { w: null, b: null, paused: false };
-    }
-    const c = room.clocks;
-    const isPaused =
-      Boolean(activeCutscene) ||
-      (c.clockPausedUntil !== null && clockNow < c.clockPausedUntil);
-
-    let w = c.w;
-    let b = c.b;
-    if (c.running && c.activeColor && !isPaused) {
-      const effectiveStart =
-        c.clockPausedUntil !== null
-          ? Math.max(c.lastTickAt, c.clockPausedUntil)
-          : c.lastTickAt;
-      const elapsed = Math.max(0, clockNow - effectiveStart);
-      if (c.activeColor === "w" && w !== null) w = Math.max(0, w - elapsed);
-      if (c.activeColor === "b" && b !== null) b = Math.max(0, b - elapsed);
-    }
-    return { w, b, paused: isPaused && c.running };
-  }, [room, clockNow, activeCutscene]);
-
-  // Compute Player Plates + Session Score labels for current mode
+  // Compute Player Plates + Session Score labels for current mode (ZERO clock ticker in GambitApp!)
   const matchView = useMemo(() => {
     if (mode === "play" && room) {
       const whitePlayer = room.players.w;
@@ -1444,7 +1571,6 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
       const plateFor = (color: PieceColor) => ({
         name: color === "w" ? whiteName : blackName,
         color,
-        clockMs: color === "w" ? onlineClockDisplay.w : onlineClockDisplay.b,
         activeTurn:
           room.status.phase === "playing" && room.status.turn === color,
         connected: color === "w" ? whitePlayer?.connected : blackPlayer?.connected,
@@ -1492,7 +1618,6 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
         captured: room.captured,
         topPlayer: plateFor(topColor),
         bottomPlayer: plateFor(bottomColor),
-        clocksPaused: onlineClockDisplay.paused,
         sessionScore: room.sessionScore,
         scoreLeftLabel: leftLabel,
         scoreRightLabel: rightLabel,
@@ -1507,9 +1632,10 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
       const plateFor = (color: PieceColor) => ({
         name: color === playerColorBot ? "You" : botLabel,
         color,
-        clockMs: null,
         activeTurn:
           botGame.status.phase === "playing" && botGame.status.turn === color,
+        connected: undefined as boolean | undefined,
+        isMe: false,
       });
       const topColor: PieceColor = orientation === "w" ? "b" : "w";
       const bottomColor: PieceColor = orientation;
@@ -1520,7 +1646,6 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
         captured: botGame.captured,
         topPlayer: plateFor(topColor),
         bottomPlayer: plateFor(bottomColor),
-        clocksPaused: false,
         sessionScore: botSession,
         scoreLeftLabel: "You",
         scoreRightLabel: "Engine",
@@ -1533,9 +1658,10 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     const plateFor = (color: PieceColor) => ({
       name: color === "w" ? "White" : "Black",
       color,
-      clockMs: null,
       activeTurn:
         localGame.status.phase === "playing" && localGame.status.turn === color,
+      connected: undefined as boolean | undefined,
+      isMe: false,
     });
     const topColor: PieceColor = orientation === "w" ? "b" : "w";
     const bottomColor: PieceColor = orientation;
@@ -1546,7 +1672,6 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
       captured: localGame.captured,
       topPlayer: plateFor(topColor),
       bottomPlayer: plateFor(bottomColor),
-      clocksPaused: false,
       sessionScore: localSession,
       scoreLeftLabel: "White",
       scoreRightLabel: "Black",
@@ -1558,7 +1683,6 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     room,
     myRole,
     orientation,
-    onlineClockDisplay,
     playerColorBot,
     botDifficulty,
     botGame,
@@ -1601,184 +1725,308 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
 
   const showOnlineLobby =
     mode === "play" && (!room || room.status.phase === "waiting");
+  const isActiveMatch = !showOnlineLobby && mode !== "lab";
+  const activeClocks = mode === "play" ? room?.clocks ?? null : null;
+  const clocksPausedForCutscene = Boolean(activeCutscene);
+  const scenePaused = cameraMode === "2d" && !activeCutscene;
+
+  const stageShakeClass =
+    activeCutscene && stageShake
+      ? stageShake.nonce % 2 === 0
+        ? " anim-stage-shake-a"
+        : " anim-stage-shake-b"
+      : "";
+
+  const stageShakeStyle: React.CSSProperties | undefined =
+    activeCutscene && stageShake
+      ? ({
+          "--shake-px": `${Math.round(5 + stageShake.intensity * 13)}px`,
+          "--shake-rot": `${(0.35 + stageShake.intensity * 0.85).toFixed(2)}deg`,
+          "--shake-ms": `${stageShake.durationMs}ms`,
+        } as React.CSSProperties)
+      : undefined;
+
+  const boardStageClassName = isFullscreen
+    ? `relative surface-stage rounded-2xl overflow-hidden w-[min(100vw,calc(100dvh-152px))] aspect-square shrink-0${stageShakeClass}`
+    : showOnlineLobby
+    ? `hidden lg:block relative surface-stage rounded-3xl overflow-hidden lg:h-[min(76vh,680px)] lg:min-h-[380px]${stageShakeClass}`
+    : mode === "lab"
+    ? `relative surface-stage rounded-2xl lg:rounded-3xl overflow-hidden w-full max-w-[min(100vw-24px,360px)] mx-auto aspect-square lg:max-w-none lg:mx-0 lg:aspect-auto lg:h-[min(76vh,680px)] lg:min-h-[380px]${stageShakeClass}`
+    : `relative surface-stage rounded-none sm:rounded-2xl lg:rounded-3xl overflow-hidden w-full max-w-[min(100vw,calc(100dvh-230px))] mx-auto aspect-square lg:max-w-none lg:mx-0 lg:aspect-auto lg:h-[min(76vh,680px)] lg:min-h-[380px]${stageShakeClass}`;
 
   return (
-    <div className="min-h-screen relative overflow-x-hidden">
-      <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-5">
-        {/* Single-Row Spacious Top Bar (mtdb glass aesthetic) */}
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          {/* Left: Minimal square badge + lowercase monospace wordmark */}
-          <button
-            type="button"
-            onClick={() => handleSelectMode("play")}
-            className="flex items-center gap-3 text-left group transition-transform active:scale-95"
-            title="gambit"
+    <div
+      className={
+        isFullscreen
+          ? "fixed inset-0 z-40 h-[100dvh] w-screen bg-[var(--bg-color)] flex flex-col items-center justify-between overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] px-2 sm:px-4"
+          : "min-h-[100dvh] relative overflow-x-hidden pb-[calc(58px+env(safe-area-inset-bottom))] lg:pb-0"
+      }
+    >
+      <div
+        className={
+          isFullscreen
+            ? "w-full h-full flex flex-col items-center justify-between gap-1.5 py-1.5"
+            : `relative z-10 max-w-6xl mx-auto ${
+                isActiveMatch ? "px-0 sm:px-4 lg:px-6" : "px-3 sm:px-6"
+              } pt-[env(safe-area-inset-top)] lg:py-6 space-y-2 lg:space-y-5`
+        }
+      >
+        {/* Top Bar — Slim 48px on Mobile, Spacious mtdb Glass on Desktop (hidden in Fullscreen) */}
+        {!isFullscreen && (
+          <header
+            className={`flex items-center justify-between gap-2 lg:gap-3 h-12 lg:h-auto ${
+              isActiveMatch ? "px-3 sm:px-0" : ""
+            }`}
           >
-            <div
-              className="w-9 h-9 rounded-2xl flex items-center justify-center bg-main transition-transform group-hover:scale-105 shrink-0"
-              aria-hidden
+            {/* Left: Minimal square badge + lowercase monospace wordmark */}
+            <button
+              type="button"
+              onClick={() => handleSelectMode("play")}
+              className="flex items-center gap-2 lg:gap-3 text-left group transition-transform active:scale-95 shrink-0"
+              title="gambit"
             >
-              <svg viewBox="0 0 64 64" className="w-5 h-5" fill="currentColor">
-                <path d="M21 48h22v-4H21v4zm3-7h16c-.4-6.2-2.6-10.4-6-13.2 2.4-.9 4.5-2.6 5.6-4.8.7-1.4.4-3-.8-3.9l-4.5-3.3-2.5-3.8c-.4-.6-1.3-.6-1.7 0l-1.8 2.9c-4.7 1.7-7.8 5.9-8.3 11.1l4.8 1.2c.6-2.4 2.1-4.2 4.3-5.1-1.9 3.6-4.7 6.8-5.1 15.9z" />
-              </svg>
-            </div>
-            <span className="text-base font-bold font-mono-num tracking-tight group-hover:text-main transition-colors">
-              gambit
-            </span>
-          </button>
-
-          {/* Center: Frosted glass pill nav */}
-          <nav
-            className="flex items-center gap-1 p-1.5 rounded-full overflow-x-auto max-w-full surface-card"
-            aria-label="Primary navigation"
-          >
-            {NAV_TABS.map((tab) => {
-              const isActive = mode === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => handleSelectMode(tab.id)}
-                  className="pill-btn inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-1.5 text-xs font-medium whitespace-nowrap"
-                  style={{
-                    backgroundColor: isActive ? "var(--main-color)" : "transparent",
-                    color: isActive ? "var(--bg-color)" : "var(--sub-color)",
-                  }}
+              <div
+                className="w-8 h-8 lg:w-9 lg:h-9 rounded-xl lg:rounded-2xl flex items-center justify-center bg-main transition-transform group-hover:scale-105 shrink-0"
+                aria-hidden
+              >
+                <svg
+                  viewBox="0 0 64 64"
+                  className="w-4 h-4 lg:w-5 lg:h-5"
+                  fill="currentColor"
                 >
-                  {tab.icon}
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Right: Compact glass utility pills */}
-          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={handleToggleMute}
-              className="pill-btn p-2 text-sub surface-card hover:text-[color:var(--text-color)] hover:border-[color:var(--main-color)]"
-              title={muted ? "Unmute sound" : "Mute sound"}
-              aria-label={muted ? "Unmute sound" : "Mute sound"}
-            >
-              {muted ? (
-                <VolumeX className="w-4 h-4 text-err" />
-              ) : (
-                <Volume2 className="w-4 h-4" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleCameraMode}
-              className="pill-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono-num text-sub surface-card hover:text-[color:var(--text-color)] hover:border-[color:var(--main-color)]"
-              title="Toggle 2D Top-Down / 3D Perspective Camera"
-            >
-              {cameraMode === "3d" ? (
-                <Box className="w-3.5 h-3.5 text-main" />
-              ) : (
-                <Grid2x2 className="w-3.5 h-3.5 text-main" />
-              )}
-              <span>{cameraMode.toUpperCase()}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleResetCamera}
-              className="pill-btn p-2 text-sub surface-card hover:text-[color:var(--text-color)] hover:border-[color:var(--main-color)]"
-              title="Reset camera angle"
-              aria-label="Reset camera angle"
-            >
-              <Crosshair className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCmdOpen(true)}
-              className="pill-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono-num text-sub surface-card hover:text-[color:var(--text-color)] hover:border-[color:var(--main-color)]"
-              title="Command Palette (Esc or Ctrl+K)"
-            >
-              <Terminal className="w-3.5 h-3.5" />
-              <span>esc</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="pill-btn p-2 text-sub surface-card hover:text-[color:var(--text-color)] hover:border-[color:var(--main-color)]"
-              title="Preferences & Loadout"
-              aria-label="Preferences and Loadout"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setThemeModalOpen(true)}
-              className="pill-btn inline-flex items-center gap-2 px-3 py-1.5 text-xs font-mono-num surface-card hover:border-[color:var(--main-color)]"
-              title="Switch Theme (188 themes)"
-            >
-              <span className="truncate max-w-[96px] sm:max-w-[120px]">
-                {activeTheme.label}
-              </span>
-              <span className="inline-flex items-center gap-0.5">
-                <span
-                  className="w-2 h-2 rounded-full"
-                  style={{ backgroundColor: activeTheme.mainColor }}
-                />
-                <span
-                  className="w-2 h-2 rounded-full"
-                  style={{ backgroundColor: activeTheme.subColor }}
-                />
-                <span
-                  className="w-2 h-2 rounded-full"
-                  style={{ backgroundColor: activeTheme.textColor }}
-                />
+                  <path d="M21 48h22v-4H21v4zm3-7h16c-.4-6.2-2.6-10.4-6-13.2 2.4-.9 4.5-2.6 5.6-4.8.7-1.4.4-3-.8-3.9l-4.5-3.3-2.5-3.8c-.4-.6-1.3-.6-1.7 0l-1.8 2.9c-4.7 1.7-7.8 5.9-8.3 11.1l4.8 1.2c.6-2.4 2.1-4.2 4.3-5.1-1.9 3.6-4.7 6.8-5.1 15.9z" />
+                </svg>
+              </div>
+              <span className="text-sm lg:text-base font-bold font-mono-num tracking-tight group-hover:text-main transition-colors">
+                gambit
               </span>
             </button>
+
+            {/* Center: Frosted glass pill nav (Desktop lg+ only; moved to bottom nav on mobile) */}
+            <nav
+              className="hidden lg:flex items-center gap-1 p-1.5 rounded-full overflow-x-auto max-w-full surface-card"
+              aria-label="Primary navigation"
+            >
+              {NAV_TABS.map((tab) => {
+                const isActive = mode === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => handleSelectMode(tab.id)}
+                    className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium whitespace-nowrap"
+                    style={{
+                      backgroundColor: isActive
+                        ? "var(--main-color)"
+                        : "transparent",
+                      color: isActive ? "var(--bg-color)" : "var(--sub-color)",
+                    }}
+                  >
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Right: Utility pills */}
+            <div className="flex items-center gap-1.5 lg:gap-2">
+              <button
+                type="button"
+                onClick={handleToggleCameraMode}
+                className="pill-btn inline-flex items-center gap-1 px-2.5 lg:px-3 py-1.5 lg:py-2 text-[11px] lg:text-xs font-mono-num text-sub surface-card hover:text-[color:var(--text-color)] hover:border-[color:var(--main-color)]"
+                title="Toggle 2D / 3D Board"
+              >
+                {cameraMode === "3d" ? (
+                  <Box className="w-3.5 h-3.5 text-main" />
+                ) : (
+                  <Grid2x2 className="w-3.5 h-3.5 text-main" />
+                )}
+                <span>{cameraMode.toUpperCase()}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                className="pill-btn p-2 text-sub surface-card hover:text-[color:var(--text-color)] hover:border-[color:var(--main-color)]"
+                title={muted ? "Unmute sound" : "Mute sound"}
+                aria-label={muted ? "Unmute sound" : "Mute sound"}
+              >
+                {muted ? (
+                  <VolumeX className="w-4 h-4 text-err" />
+                ) : (
+                  <Volume2 className="w-4 h-4" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                className="pill-btn p-2 text-sub surface-card hover:text-[color:var(--text-color)] hover:border-[color:var(--main-color)]"
+                title={isFullscreen ? "Exit Fullscreen" : "Fullscreen Mode"}
+                aria-label={
+                  isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"
+                }
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-4 h-4 text-main" />
+                ) : (
+                  <Maximize2 className="w-4 h-4" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleResetCamera}
+                className="hidden lg:inline-flex pill-btn p-2 text-sub surface-card hover:text-[color:var(--text-color)] hover:border-[color:var(--main-color)]"
+                title="Reset camera angle"
+                aria-label="Reset camera angle"
+              >
+                <Crosshair className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleOpenCmd}
+                className="hidden lg:inline-flex pill-btn items-center gap-1.5 px-3 py-2 text-xs font-mono-num text-sub surface-card hover:text-[color:var(--text-color)] hover:border-[color:var(--main-color)]"
+                title="Command Palette (Esc or Ctrl+K)"
+              >
+                <Terminal className="w-3.5 h-3.5" />
+                <span>esc</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleOpenThemeModal}
+                className="pill-btn inline-flex items-center gap-1.5 lg:gap-2 px-2.5 lg:px-3 py-1.5 text-xs font-mono-num surface-card hover:border-[color:var(--main-color)]"
+                title="Switch Theme (188 themes)"
+                aria-label="Switch Theme"
+              >
+                <span className="hidden lg:inline truncate max-w-[120px]">
+                  {activeTheme.label}
+                </span>
+                <span className="inline-flex items-center gap-0.5 py-0.5">
+                  <span
+                    className="w-2 h-2 rounded-full"
+                    style={{ backgroundColor: activeTheme.mainColor }}
+                  />
+                  <span
+                    className="w-2 h-2 rounded-full"
+                    style={{ backgroundColor: activeTheme.subColor }}
+                  />
+                  <span
+                    className="w-2 h-2 rounded-full"
+                    style={{ backgroundColor: activeTheme.textColor }}
+                  />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleOpenSettings}
+                className="pill-btn p-2 text-sub surface-card hover:text-[color:var(--text-color)] hover:border-[color:var(--main-color)]"
+                title="Preferences & Loadout"
+                aria-label="Preferences and Loadout"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+            </div>
+          </header>
+        )}
+
+        {/* Fullscreen Top Opponent Strip */}
+        {isFullscreen && (
+          <div className="w-full max-w-[min(100vw,calc(100dvh-152px))] shrink-0">
+            {mode !== "lab" ? (
+              <MobilePlayerBar
+                player={matchView.topPlayer}
+                captured={matchView.captured}
+                clocks={activeClocks}
+                clocksPaused={clocksPausedForCutscene}
+                botThinking={mode === "bot" && botThinking}
+              />
+            ) : (
+              <div className="h-11 px-3 rounded-xl surface-nested flex items-center justify-between text-xs font-mono-num">
+                <span className="font-semibold">Sequence Lab</span>
+                <span className="text-sub">Fullscreen Preview</span>
+              </div>
+            )}
           </div>
-        </header>
+        )}
 
         {/* Main Responsive Board + Sidebar Layout */}
-        <main className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_356px] gap-5 items-start pb-10">
-          {/* 3D Chessboard Stage */}
+        <main
+          key="gambit-main"
+          className={
+            isFullscreen
+              ? "flex-1 w-full flex items-center justify-center min-h-0"
+              : "grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_356px] gap-2 lg:gap-5 items-start lg:pb-10"
+          }
+        >
+          {/* Mobile Active Match Top Opponent Bar (lg:hidden, above board) */}
+          {!isFullscreen && isActiveMatch && (
+            <div className="lg:hidden px-2.5 sm:px-0 w-full max-w-[min(100vw,calc(100dvh-230px))] mx-auto">
+              <MobilePlayerBar
+                player={matchView.topPlayer}
+                captured={matchView.captured}
+                clocks={activeClocks}
+                clocksPaused={clocksPausedForCutscene}
+                botThinking={mode === "bot" && botThinking}
+              />
+            </div>
+          )}
+
+          {/* Persistent Board Stage (ChessScene + instant 2D<->3D Board2D + KillFeedOverlay) */}
           <section
-            className={`relative surface-card rounded-3xl overflow-hidden aspect-square sm:aspect-[4/3] lg:aspect-auto lg:h-[min(76vh,680px)] min-h-[380px]${
-              activeCutscene && stageShake
-                ? stageShake.nonce % 2 === 0
-                  ? " anim-stage-shake-a"
-                  : " anim-stage-shake-b"
-                : ""
-            }`}
-            style={
-              activeCutscene && stageShake
-                ? ({
-                    "--shake-px": `${Math.round(5 + stageShake.intensity * 13)}px`,
-                    "--shake-rot": `${(0.35 + stageShake.intensity * 0.85).toFixed(2)}deg`,
-                    "--shake-ms": `${stageShake.durationMs}ms`,
-                  } as React.CSSProperties)
-                : undefined
-            }
+            key="board-stage"
+            className={boardStageClassName}
+            style={stageShakeStyle}
           >
-            <ChessScene
-              fen={activeFen}
-              orientation={orientation}
-              theme={activeTheme}
-              cameraMode={cameraMode}
-              cameraResetNonce={cameraResetNonce}
-              quality={quality}
-              interactive={canInteractBoard}
-              selectedSquare={selectedSquare}
-              legalTargets={legalTargets}
-              lastMove={activeLastMove}
-              checkSquare={activeCheckSquare}
-              activeCutscene={activeCutscene}
-              skipCutsceneNonce={skipCutsceneNonce}
-              onSquareClick={handleSquareClick}
-              onCutsceneComplete={handleCutsceneComplete}
-              onHudCue={handleHudCue}
-              onPlaySfx={handlePlaySfx}
-            />
+            <div className="absolute inset-0">
+              <ChessScene
+                fen={activeFen}
+                orientation={orientation}
+                theme={activeTheme}
+                cameraMode={cameraMode}
+                cameraResetNonce={cameraResetNonce}
+                quality={quality}
+                interactive={canInteractBoard}
+                paused={scenePaused}
+                selectedSquare={selectedSquare}
+                legalTargets={legalTargets}
+                lastMove={activeLastMove}
+                checkSquare={activeCheckSquare}
+                activeCutscene={activeCutscene}
+                skipCutsceneNonce={skipCutsceneNonce}
+                onSquareClick={handleSquareClick}
+                onCutsceneComplete={handleCutsceneComplete}
+                onHudCue={handleHudCue}
+                onPlaySfx={handlePlaySfx}
+              />
+            </div>
+
+            {cameraMode === "2d" && (
+              <div
+                className={`absolute inset-0 z-10 transition-opacity duration-[60ms] ${
+                  activeCutscene
+                    ? "opacity-0 pointer-events-none"
+                    : "opacity-100"
+                }`}
+              >
+                <Board2D
+                  fen={activeFen}
+                  orientation={orientation}
+                  theme={activeTheme}
+                  interactive={canInteractBoard}
+                  selectedSquare={selectedSquare}
+                  legalTargets={legalTargets}
+                  lastMove={activeLastMove}
+                  checkSquare={activeCheckSquare}
+                  onSquareClick={handleSquareClick}
+                  onMoveDrop={handleMoveDrop}
+                />
+              </div>
+            )}
 
             {/* Cutscene-only HUD overlay (zero blur, pure GPU transform/opacity) */}
             <KillFeedOverlay
@@ -1787,11 +2035,11 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
               onSkip={handleSkipCutscene}
             />
 
-            {/* Subtle discreet status pill when idle (hidden during cutscenes) */}
-            {!activeCutscene && (
-              <div className="pointer-events-none absolute bottom-3.5 left-3.5 z-10">
+            {/* Discreet status pill when idle — crisp translucent surface, ZERO backdrop-filter */}
+            {!activeCutscene && !isFullscreen && (
+              <div className="hidden lg:block pointer-events-none absolute bottom-3.5 left-3.5 z-20">
                 <div
-                  className="surface-card inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] font-mono-num font-medium"
+                  className="surface-pill-solid inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] font-mono-num font-medium"
                   style={{
                     color: activeCheckSquare
                       ? "var(--error-color)"
@@ -1812,192 +2060,312 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
             )}
           </section>
 
-          {/* Right Frosted-Glass Control Sidebar */}
-          <aside className="w-full space-y-4">
-            {mode === "lab" ? (
-              <KillLabPanel
-                isPlaying={Boolean(activeCutscene)}
-                onTrigger={handleTriggerLab}
-                onSkip={handleSkipCutscene}
-              />
-            ) : showOnlineLobby ? (
-              <OnlineLobbyPanel
-                waitingRoom={
-                  room && room.status.phase === "waiting" ? room : null
-                }
-                playerName={playerName}
-                onChangePlayerName={handleChangePlayerName}
-                busy={roomBusy}
-                error={roomError}
-                onCreateRoom={handleCreateRoom}
-                onJoinRoom={handleJoinRoom}
-                onCopyLink={handleCopyRoomLink}
-                onLeaveRoom={handleLeaveRoom}
-                copiedLink={copiedLink}
-              />
-            ) : (
-              <MatchSidebar
-                mode={mode}
-                orientation={orientation}
-                status={matchView.status}
-                moves={matchView.moves}
+          {/* Mobile Active Match Bottom Your Bar + Compact Action Bar (lg:hidden) */}
+          {!isFullscreen && isActiveMatch && (
+            <div className="lg:hidden px-2.5 sm:px-0 w-full max-w-[min(100vw,calc(100dvh-230px))] mx-auto space-y-1.5">
+              <MobilePlayerBar
+                player={matchView.bottomPlayer}
                 captured={matchView.captured}
-                topPlayer={matchView.topPlayer}
-                bottomPlayer={matchView.bottomPlayer}
-                clocksPausedForCutscene={matchView.clocksPaused}
-                sessionScore={matchView.sessionScore}
-                scoreLeftLabel={matchView.scoreLeftLabel}
-                scoreRightLabel={matchView.scoreRightLabel}
-                scoreLeftVal={matchView.scoreLeftVal}
-                scoreRightVal={matchView.scoreRightVal}
+                clocks={activeClocks}
+                clocksPaused={clocksPausedForCutscene}
+              />
+              <MobileMatchActionBar
+                mode={mode as Exclude<GameMode, "lab">}
+                status={matchView.status}
+                moveCount={matchView.moves.length}
                 roomCode={room?.code}
                 myRole={myRole}
                 spectatorCount={room?.spectatorCount ?? 0}
                 transportStatus={transportStatus}
                 copiedLink={copiedLink}
                 onCopyLink={handleCopyRoomLink}
-                onLeaveRoom={handleLeaveRoom}
-                onRenameMe={handleRenameOnline}
                 drawOfferBy={room?.drawOfferBy}
                 rematchOfferBy={room?.rematchOfferBy}
                 onOfferDraw={handleOfferDraw}
                 onAcceptDraw={handleAcceptDraw}
                 onDeclineDraw={handleDeclineDraw}
                 botDifficulty={botDifficulty}
-                botThinking={botThinking}
-                playerColorBot={playerColorBot}
-                onChangeBotDifficulty={(d) =>
-                  handleStartNewBotGame(d, playerColorBot)
-                }
-                onChangeBotColor={(c) => handleStartNewBotGame(botDifficulty, c)}
                 autoFlipLocal={autoFlipLocal}
                 onToggleAutoFlipLocal={handleToggleAutoFlipLocal}
+                onOpenDrawer={handleOpenDrawer}
                 onFlipBoard={handleFlipBoard}
                 onResign={handleResign}
                 onRematch={handleRematch}
               />
-            )}
-          </aside>
+            </div>
+          )}
+
+          {/* Right Frosted-Glass Sidebar (Desktop always; Mobile only for Lobby & Lab) */}
+          {!isFullscreen && (
+            <aside
+              className={`w-full space-y-4 ${
+                isActiveMatch ? "hidden lg:block" : "block"
+              }`}
+            >
+              {mode === "lab" ? (
+                <KillLabPanel
+                  isPlaying={Boolean(activeCutscene)}
+                  onTrigger={handleTriggerLab}
+                  onSkip={handleSkipCutscene}
+                />
+              ) : showOnlineLobby ? (
+                <OnlineLobbyPanel
+                  waitingRoom={
+                    room && room.status.phase === "waiting" ? room : null
+                  }
+                  playerName={playerName}
+                  onChangePlayerName={handleChangePlayerName}
+                  busy={roomBusy}
+                  error={roomError}
+                  onCreateRoom={handleCreateRoom}
+                  onJoinRoom={handleJoinRoom}
+                  onCopyLink={handleCopyRoomLink}
+                  onLeaveRoom={handleLeaveRoom}
+                  copiedLink={copiedLink}
+                />
+              ) : (
+                <MatchSidebar
+                  mode={mode}
+                  orientation={orientation}
+                  status={matchView.status}
+                  moves={matchView.moves}
+                  captured={matchView.captured}
+                  topPlayer={matchView.topPlayer}
+                  bottomPlayer={matchView.bottomPlayer}
+                  clocks={activeClocks}
+                  clocksPausedForCutscene={clocksPausedForCutscene}
+                  sessionScore={matchView.sessionScore}
+                  scoreLeftLabel={matchView.scoreLeftLabel}
+                  scoreRightLabel={matchView.scoreRightLabel}
+                  scoreLeftVal={matchView.scoreLeftVal}
+                  scoreRightVal={matchView.scoreRightVal}
+                  roomCode={room?.code}
+                  myRole={myRole}
+                  spectatorCount={room?.spectatorCount ?? 0}
+                  transportStatus={transportStatus}
+                  copiedLink={copiedLink}
+                  onCopyLink={handleCopyRoomLink}
+                  onLeaveRoom={handleLeaveRoom}
+                  onRenameMe={handleRenameOnline}
+                  drawOfferBy={room?.drawOfferBy}
+                  rematchOfferBy={room?.rematchOfferBy}
+                  onOfferDraw={handleOfferDraw}
+                  onAcceptDraw={handleAcceptDraw}
+                  onDeclineDraw={handleDeclineDraw}
+                  botDifficulty={botDifficulty}
+                  botThinking={botThinking}
+                  playerColorBot={playerColorBot}
+                  onChangeBotDifficulty={handleChangeBotDifficulty}
+                  onChangeBotColor={handleChangeBotColor}
+                  autoFlipLocal={autoFlipLocal}
+                  onToggleAutoFlipLocal={handleToggleAutoFlipLocal}
+                  onFlipBoard={handleFlipBoard}
+                  onResign={handleResign}
+                  onRematch={handleRematch}
+                />
+              )}
+            </aside>
+          )}
         </main>
+
+        {/* Fullscreen Bottom Your Strip + Sleek Control Bar */}
+        {isFullscreen && (
+          <div className="w-full flex flex-col items-center gap-1 shrink-0">
+            {mode !== "lab" && (
+              <div className="w-full max-w-[min(100vw,calc(100dvh-152px))]">
+                <MobilePlayerBar
+                  player={matchView.bottomPlayer}
+                  captured={matchView.captured}
+                  clocks={activeClocks}
+                  clocksPaused={clocksPausedForCutscene}
+                />
+              </div>
+            )}
+            <FullscreenControlBar
+              mode={mode}
+              status={matchView.status}
+              moveCount={matchView.moves.length}
+              cameraMode={cameraMode}
+              muted={muted}
+              myRole={myRole}
+              drawOfferBy={room?.drawOfferBy}
+              rematchOfferBy={room?.rematchOfferBy}
+              onExitFullscreen={exitFullscreen}
+              onToggleCameraMode={handleToggleCameraMode}
+              onToggleMute={handleToggleMute}
+              onFlipBoard={handleFlipBoard}
+              onOpenDrawer={handleOpenDrawer}
+              onOfferDraw={handleOfferDraw}
+              onResign={handleResign}
+              onRematch={handleRematch}
+            />
+          </div>
+        )}
       </div>
 
-      {/* Modals */}
-      <ThemeSwitcherModal
-        open={themeModalOpen}
-        currentTheme={committedTheme}
-        favorites={favoriteThemes}
-        onPreviewTheme={handlePreviewTheme}
-        onRevertPreview={handleRevertThemePreview}
-        onSelectTheme={handleSelectTheme}
-        onToggleFavorite={handleToggleFavoriteTheme}
-        onClose={() => setThemeModalOpen(false)}
-      />
+      {/* Pinned Mobile Bottom Navigation Bar (lg:hidden, hidden in Fullscreen) */}
+      {!isFullscreen && (
+        <MobileBottomNav mode={mode} onSelectMode={handleSelectMode} />
+      )}
 
-      <CommandPalette
-        open={cmdOpen}
-        onClose={() => setCmdOpen(false)}
-        activeMode={mode}
-        currentTheme={committedTheme}
-        favoriteThemes={favoriteThemes}
-        onPreviewTheme={handlePreviewTheme}
-        onRevertThemePreview={handleRevertThemePreview}
-        onSelectTheme={handleSelectTheme}
-        cameraMode={cameraMode}
-        onToggleCameraMode={handleToggleCameraMode}
-        onResetCamera={handleResetCamera}
-        onFlipBoard={handleFlipBoard}
-        muted={muted}
-        volume={volume}
-        audioIntensity={audioIntensity}
-        onToggleMute={handleToggleMute}
-        onSetVolume={handleChangeVolume}
-        onToggleAudioIntensity={handleToggleAudioIntensity}
-        onSelectMode={handleSelectMode}
-        onQuickCreateOnline={() => void handleCreateRoom("5+0", "random")}
-        onQuickStartBot={(d) => handleStartNewBotGame(d, playerColorBot)}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onResetLoadoutRandom={handleResetLoadoutRandom}
-        hasOnlineRoom={Boolean(room)}
-        isMatchActive={
-          (mode === "play" && room?.status.phase === "playing") ||
-          (mode === "bot" && botGame.status.phase === "playing") ||
-          (mode === "local" && localGame.status.phase === "playing")
-        }
-        isMatchEnded={
-          (mode === "play" && room?.status.phase === "ended") ||
-          (mode === "bot" && botGame.status.phase === "ended") ||
-          (mode === "local" && localGame.status.phase === "ended")
-        }
-        onCopyRoomLink={handleCopyRoomLink}
-        onOfferDraw={handleOfferDraw}
-        onResign={handleResign}
-        onRematch={handleRematch}
-        onTriggerLabKill={handlePaletteTriggerLab}
-      />
+      {/* Slide-Up Moves & Room Drawer (GPU transform, z-[45], works in Mobile & Fullscreen) */}
+      {mode !== "lab" && (
+        <MovesRoomDrawer
+          open={drawerOpen}
+          onClose={handleCloseDrawer}
+          mode={mode}
+          status={matchView.status}
+          moves={matchView.moves}
+          sessionScore={matchView.sessionScore}
+          scoreLeftLabel={matchView.scoreLeftLabel}
+          scoreRightLabel={matchView.scoreRightLabel}
+          scoreLeftVal={matchView.scoreLeftVal}
+          scoreRightVal={matchView.scoreRightVal}
+          myName={matchView.bottomPlayer.name}
+          canRenameMe={Boolean(matchView.bottomPlayer.isMe)}
+          roomCode={room?.code}
+          myRole={myRole}
+          spectatorCount={room?.spectatorCount ?? 0}
+          copiedLink={copiedLink}
+          onCopyLink={handleCopyRoomLink}
+          onLeaveRoom={handleLeaveRoom}
+          onRenameMe={handleRenameOnline}
+          drawOfferBy={room?.drawOfferBy}
+          rematchOfferBy={room?.rematchOfferBy}
+          onAcceptDraw={handleAcceptDraw}
+          onDeclineDraw={handleDeclineDraw}
+          botDifficulty={botDifficulty}
+          playerColorBot={playerColorBot}
+          onChangeBotDifficulty={handleChangeBotDifficulty}
+          onChangeBotColor={handleChangeBotColor}
+          autoFlipLocal={autoFlipLocal}
+          onToggleAutoFlipLocal={handleToggleAutoFlipLocal}
+          onRematch={handleRematch}
+        />
+      )}
 
-      <SettingsLoadoutModal
-        open={settingsOpen}
-        quality={quality}
-        onChangeQuality={handleChangeQuality}
-        volume={volume}
-        muted={muted}
-        onChangeVolume={handleChangeVolume}
-        onToggleMute={handleToggleMute}
-        audioIntensity={audioIntensity}
-        onChangeAudioIntensity={handleChangeAudioIntensity}
-        cameraMode={cameraMode}
-        onToggleCameraMode={handleToggleCameraMode}
-        autoFlipLocal={autoFlipLocal}
-        onToggleAutoFlipLocal={handleToggleAutoFlipLocal}
-        onFlipBoard={handleFlipBoard}
-        loadout={loadout}
-        onChangeLoadout={handleChangeLoadout}
-        onClose={() => setSettingsOpen(false)}
-      />
+      {/* Modals — All stacked at z-50 so they ALWAYS appear above Fullscreen (z-40) & Drawer (z-[45]) */}
+      <div className="relative z-50">
+        <ThemeSwitcherModal
+          open={themeModalOpen}
+          currentTheme={committedTheme}
+          favorites={favoriteThemes}
+          onPreviewTheme={handlePreviewTheme}
+          onRevertPreview={handleRevertThemePreview}
+          onSelectTheme={handleSelectTheme}
+          onToggleFavorite={handleToggleFavoriteTheme}
+          onClose={handleCloseThemeModal}
+        />
 
-      <PromotionModal
-        open={Boolean(pendingPromotion)}
-        color={pendingPromotion?.color ?? "w"}
-        onSelect={(piece) => {
-          if (!pendingPromotion) return;
-          const { from, to } = pendingPromotion;
-          setPendingPromotion(null);
-          void executeMove(from, to, piece);
-        }}
-        onCancel={() => setPendingPromotion(null)}
-      />
+        <CommandPalette
+          open={cmdOpen}
+          onClose={handleCloseCmd}
+          activeMode={mode}
+          currentTheme={committedTheme}
+          favoriteThemes={favoriteThemes}
+          onPreviewTheme={handlePreviewTheme}
+          onRevertThemePreview={handleRevertThemePreview}
+          onSelectTheme={handleSelectTheme}
+          cameraMode={cameraMode}
+          isFullscreen={isFullscreen}
+          onToggleCameraMode={handleToggleCameraMode}
+          onToggleFullscreen={toggleFullscreen}
+          onResetCamera={handleResetCamera}
+          onFlipBoard={handleFlipBoard}
+          muted={muted}
+          volume={volume}
+          audioIntensity={audioIntensity}
+          onToggleMute={handleToggleMute}
+          onSetVolume={handleChangeVolume}
+          onToggleAudioIntensity={handleToggleAudioIntensity}
+          onSelectMode={handleSelectMode}
+          onQuickCreateOnline={handleQuickCreateOnline}
+          onQuickStartBot={handleQuickStartBot}
+          onOpenSettings={handleOpenSettings}
+          onResetLoadoutRandom={handleResetLoadoutRandom}
+          hasOnlineRoom={Boolean(room)}
+          isMatchActive={
+            (mode === "play" && room?.status.phase === "playing") ||
+            (mode === "bot" && botGame.status.phase === "playing") ||
+            (mode === "local" && localGame.status.phase === "playing")
+          }
+          isMatchEnded={
+            (mode === "play" && room?.status.phase === "ended") ||
+            (mode === "bot" && botGame.status.phase === "ended") ||
+            (mode === "local" && localGame.status.phase === "ended")
+          }
+          onCopyRoomLink={handleCopyRoomLink}
+          onOfferDraw={handleOfferDraw}
+          onResign={handleResign}
+          onRematch={handleRematch}
+          onTriggerLabKill={handlePaletteTriggerLab}
+        />
 
-      <MatchResultModal
-        open={resultModalOpen && mode !== "lab"}
-        status={matchView.status}
-        sessionScore={matchView.sessionScore}
-        leftLabel={matchView.scoreLeftLabel}
-        rightLabel={matchView.scoreRightLabel}
-        leftScore={matchView.scoreLeftVal}
-        rightScore={matchView.scoreRightVal}
-        isOnline={mode === "play"}
-        isSpectator={mode === "play" && myRole === "spectator"}
-        rematchOfferedByMe={
-          mode === "play" &&
-          (myRole === "w" || myRole === "b") &&
-          room?.rematchOfferBy === myRole
-        }
-        rematchOfferedByOpponent={
-          mode === "play" &&
-          (myRole === "w" || myRole === "b") &&
-          room?.rematchOfferBy !== null &&
-          room?.rematchOfferBy !== undefined &&
-          room?.rematchOfferBy !== myRole
-        }
-        onRematch={handleRematch}
-        onClose={() => setResultModalOpen(false)}
-      />
+        <SettingsLoadoutModal
+          open={settingsOpen}
+          quality={quality}
+          onChangeQuality={handleChangeQuality}
+          volume={volume}
+          muted={muted}
+          onChangeVolume={handleChangeVolume}
+          onToggleMute={handleToggleMute}
+          audioIntensity={audioIntensity}
+          onChangeAudioIntensity={handleChangeAudioIntensity}
+          cameraMode={cameraMode}
+          onToggleCameraMode={handleToggleCameraMode}
+          autoFlipLocal={autoFlipLocal}
+          onToggleAutoFlipLocal={handleToggleAutoFlipLocal}
+          onFlipBoard={handleFlipBoard}
+          loadout={loadout}
+          onChangeLoadout={handleChangeLoadout}
+          onClose={handleCloseSettings}
+        />
+
+        <PromotionModal
+          open={Boolean(pendingPromotion)}
+          color={pendingPromotion?.color ?? "w"}
+          onSelect={handleSelectPromotion}
+          onCancel={handleCancelPromotion}
+        />
+
+        <MatchResultModal
+          open={resultModalOpen && mode !== "lab"}
+          status={matchView.status}
+          sessionScore={matchView.sessionScore}
+          leftLabel={matchView.scoreLeftLabel}
+          rightLabel={matchView.scoreRightLabel}
+          leftScore={matchView.scoreLeftVal}
+          rightScore={matchView.scoreRightVal}
+          isOnline={mode === "play"}
+          isSpectator={mode === "play" && myRole === "spectator"}
+          rematchOfferedByMe={
+            mode === "play" &&
+            (myRole === "w" || myRole === "b") &&
+            room?.rematchOfferBy === myRole
+          }
+          rematchOfferedByOpponent={
+            mode === "play" &&
+            (myRole === "w" || myRole === "b") &&
+            room?.rematchOfferBy !== null &&
+            room?.rematchOfferBy !== undefined &&
+            room?.rematchOfferBy !== myRole
+          }
+          onRematch={handleRematch}
+          onClose={handleCloseResultModal}
+        />
+      </div>
 
       {/* Discreet Toast Pill */}
       {toast && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none">
+        <div
+          className={`fixed left-1/2 -translate-x-1/2 z-[60] pointer-events-none ${
+            isFullscreen
+              ? "bottom-16"
+              : "bottom-[calc(64px+env(safe-area-inset-bottom))] lg:bottom-5"
+          }`}
+        >
           <div
-            className="surface-elevated rounded-full px-4 py-2 text-xs font-mono-num"
+            className="surface-elevated rounded-full px-4 py-2 text-xs font-mono-num whitespace-nowrap"
             style={{
               color: toast.isError ? "var(--error-color)" : "var(--text-color)",
             }}

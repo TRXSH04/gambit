@@ -1,7 +1,16 @@
 "use client";
 
 import React, { useState } from "react";
-import { ArrowRight, Check, Copy, Link2, Loader2, LogOut, Plus } from "lucide-react";
+import {
+  ArrowRight,
+  Check,
+  Copy,
+  Link2,
+  Loader2,
+  LogOut,
+  Plus,
+  Share2,
+} from "lucide-react";
 import {
   TIME_CONTROLS,
   type PieceColor,
@@ -65,6 +74,25 @@ export const OnlineLobbyPanel = React.memo(function OnlineLobbyPanel({
         ? `${window.location.origin}/r/${waitingRoom.code.replace("-", "")}`
         : `/r/${waitingRoom.code.replace("-", "")}`;
 
+    const handleShareInvite = () => {
+      if (
+        typeof navigator !== "undefined" &&
+        typeof navigator.share === "function"
+      ) {
+        void navigator
+          .share({
+            title: `gambit — Room ${waitingRoom.code}`,
+            text: `Play chess with me on gambit! Room ${waitingRoom.code}`,
+            url: shareUrl,
+          })
+          .catch(() => {
+            // User cancelled share sheet
+          });
+      } else {
+        onCopyLink();
+      }
+    };
+
     return (
       <div className="surface-card rounded-3xl p-5 space-y-5">
         <div className="flex items-center justify-between gap-2">
@@ -103,12 +131,21 @@ export const OnlineLobbyPanel = React.memo(function OnlineLobbyPanel({
         <div className="flex flex-col gap-2">
           <button
             type="button"
-            onClick={onCopyLink}
+            onClick={handleShareInvite}
             className="pill-btn w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold bg-main hover:opacity-90"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span>Share Invite</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onCopyLink}
+            className="pill-btn w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium surface-nested text-[color:var(--text-color)] hover:border-[color:var(--main-color)]"
           >
             {copiedLink ? (
               <>
-                <Check className="w-3.5 h-3.5" />
+                <Check className="w-3.5 h-3.5 text-main" />
                 <span>Link Copied</span>
               </>
             ) : (
@@ -168,7 +205,7 @@ export const OnlineLobbyPanel = React.memo(function OnlineLobbyPanel({
           onChange={(e) => onChangePlayerName(e.target.value)}
           maxLength={24}
           placeholder="Optional name"
-          className="w-full rounded-2xl px-3.5 py-2 text-xs font-mono-num surface-nested outline-none focus:border-[color:var(--main-color)] transition-colors"
+          className="w-full rounded-2xl px-3.5 py-2 text-base sm:text-xs font-mono-num surface-nested outline-none focus:border-[color:var(--main-color)] transition-colors"
           style={{ color: "var(--text-color)" }}
         />
       </div>
@@ -264,7 +301,7 @@ export const OnlineLobbyPanel = React.memo(function OnlineLobbyPanel({
             onChange={(e) => setJoinCode(formatCodeClient(e.target.value))}
             placeholder="K7X-92Q"
             maxLength={7}
-            className="flex-1 rounded-full px-4 py-2 text-xs font-mono-num uppercase tracking-widest surface-nested outline-none focus:border-[color:var(--main-color)] transition-colors"
+            className="flex-1 rounded-full px-4 py-2 text-base sm:text-xs font-mono-num uppercase tracking-widest surface-nested outline-none focus:border-[color:var(--main-color)] transition-colors"
             style={{ color: "var(--text-color)" }}
           />
           <button

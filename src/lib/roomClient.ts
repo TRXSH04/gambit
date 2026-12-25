@@ -273,6 +273,45 @@ export function subscribeToRoom(
     };
   };
 
+  const syncNowAndReconnect = () => {
+    if (closed) return;
+    void fetchRoom(cleanCode, {
+      clientId,
+      sinceVersion: lastVersion >= 0 ? lastVersion : undefined,
+    })
+      .then((res) => {
+        if (!closed && res && res.room.version >= lastVersion) {
+          lastVersion = res.room.version;
+          onUpdate(res.room, res.role);
+        }
+      })
+      .catch(() => {
+        // ignore transient sync failure on wakeup
+      });
+
+    if (!es || es.readyState === EventSource.CLOSED) {
+      sseFailures = 0;
+      connectSse();
+    }
+  };
+
+  const handleVisibilityChange = () => {
+    if (typeof document !== "undefined" && !document.hidden) {
+      syncNowAndReconnect();
+    }
+  };
+
+  const handleOnline = () => {
+    syncNowAndReconnect();
+  };
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", handleOnline);
+  }
+
   // Keep player/spectator heartbeat fresh even while SSE stays open
   heartbeatTimer = setInterval(() => {
     if (closed) return;
@@ -288,5 +327,11 @@ export function subscribeToRoom(
     stopSse();
     stopPolling();
     if (heartbeatTimer !== null) clearInterval(heartbeatTimer);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", handleOnline);
+    }
   };
 }

@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
@@ -52,6 +60,7 @@ export interface ChessSceneProps {
   checkSquare: Square | null;
   activeCutscene: CutsceneRequest | null;
   skipCutsceneNonce: number;
+  paused?: boolean;
   onSquareClick: (square: Square) => void;
   onCutsceneComplete: (cutsceneId: string) => void;
   onHudCue: (cue: HudCueEvent) => void;
@@ -292,6 +301,7 @@ function ChessSceneInner({
   checkSquare,
   activeCutscene,
   skipCutsceneNonce,
+  paused = false,
   onSquareClick,
   onCutsceneComplete,
   onHudCue,
@@ -299,12 +309,67 @@ function ChessSceneInner({
   controlsRef,
   debugPillRef,
 }: InnerSceneProps) {
-  const { gl, scene, camera } = useThree();
+  const { gl, scene, camera, invalidate } = useThree();
 
   // Pre-warm cached Staunton geometries once
   useMemo(() => {
     warmPieceGeometries();
   }, []);
+
+  // Idle shader & geometry pre-warm on initial mount so first 2D->3D capture has zero compile hitch
+  useEffect(() => {
+    let cancelled = false;
+    let idleId: number | null = null;
+    let timeoutId: number | null = null;
+
+    const prewarm = () => {
+      if (cancelled) return;
+      warmPieceGeometries();
+      try {
+        gl.compile(scene, camera);
+        invalidate();
+      } catch {
+        // Ignore if WebGL context is already lost during unmount
+      }
+    };
+
+    const win =
+      typeof window !== "undefined"
+        ? (window as Window & {
+            requestIdleCallback?: (
+              cb: () => void,
+              opts?: { timeout: number }
+            ) => number;
+            cancelIdleCallback?: (id: number) => void;
+          })
+        : null;
+
+    if (win?.requestIdleCallback) {
+      idleId = win.requestIdleCallback(prewarm, { timeout: 600 });
+    } else if (typeof window !== "undefined") {
+      timeoutId = window.setTimeout(prewarm, 150);
+    }
+
+    return () => {
+      cancelled = true;
+      if (idleId !== null && win?.cancelIdleCallback) {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+    };
+  }, [gl, scene, camera, invalidate]);
+
+  // Demand-mode invalidation: keep paused 3D canvas synced at 0% idle GPU & instant frame-0 wake
+  const prevPausedRef = useRef(paused);
+  useEffect(() => {
+    const wasPaused = prevPausedRef.current;
+    prevPausedRef.current = paused;
+    if (paused || wasPaused) {
+      invalidate();
+    }
+  }, [paused, fen, theme, orientation, cameraMode, activeCutscene, invalidate]);
 
   // Singleton per-canvas VFX pool & Camera rig
   const vfxManager = useMemo(() => new VfxPoolManager(), []);
@@ -793,7 +858,7 @@ function ChessSceneInner({
   const lastAnimatedMoveKeyRef = useRef<string | null>(null);
 
   useLayoutEffect(() => {
-    if (!lastMove || activeCutscene) {
+    if (!lastMove || activeCutscene || paused) {
       slideTracksRef.current = [];
       if (lastMove) {
         lastAnimatedMoveKeyRef.current = `${lastMove.from}-${lastMove.to}-${fen}`;
@@ -868,7 +933,7 @@ function ChessSceneInner({
       }
     }
     slideTracksRef.current = tracks;
-  }, [lastMove, fen, pieces, activeCutscene]);
+  }, [lastMove, fen, pieces, activeCutscene, paused]);
 
   // Highlight & check pulse refs
   const checkRingRef = useRef<THREE.Mesh>(null);
@@ -1330,14 +1395,38 @@ function ChessSceneInner({
   );
 }
 
+function detectMobileDevice(): boolean {
+  if (typeof window === "undefined") return false;
+  return Boolean(
+    window.matchMedia?.("(pointer: coarse)").matches || window.innerWidth < 768
+  );
+}
+
 export function ChessScene(props: ChessSceneProps) {
   const controlsRef = useRef<OrbitControlsLike | null>(null);
   const debugPillRef = useRef<HTMLDivElement | null>(null);
-  const dpr: [number, number] = props.quality === "eco" ? [1, 1.25] : [1, 1.75];
+  const [isMobile, setIsMobile] = useState<boolean>(detectMobileDevice);
+
+  useEffect(() => {
+    const update = () => setIsMobile(detectMobileDevice());
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+
+  const paused = props.paused ?? false;
+  const dpr: [number, number] = isMobile
+    ? props.quality === "eco"
+      ? [1, 1.2]
+      : [1, 1.5]
+    : props.quality === "eco"
+      ? [1, 1.25]
+      : [1, 1.75];
 
   return (
     <div className="relative h-full w-full overflow-hidden">
       <Canvas
+        frameloop={paused ? "demand" : "always"}
         shadows
         dpr={dpr}
         gl={{
@@ -1354,6 +1443,7 @@ export function ChessScene(props: ChessSceneProps) {
       >
         <ChessSceneInner
           {...props}
+          paused={paused}
           controlsRef={controlsRef}
           debugPillRef={debugPillRef}
         />

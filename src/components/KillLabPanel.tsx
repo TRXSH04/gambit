@@ -10,7 +10,7 @@ import {
   SPECIAL_KILL_IDS,
   type KillId,
 } from "@/types/kill";
-import { PIECE_GLYPHS } from "./uiHelpers";
+import { ChessPiece2D } from "./ChessPiece2D";
 
 interface KillLabPanelProps {
   isPlaying: boolean;
@@ -101,14 +101,19 @@ export const KillLabPanel = React.memo(function KillLabPanel({
                   key={p}
                   type="button"
                   onClick={() => setAttacker(p)}
-                  className="h-7 rounded-lg flex items-center justify-center text-sm transition-colors"
+                  className="h-8 rounded-lg flex items-center justify-center transition-colors"
                   style={{
-                    backgroundColor: active ? "var(--main-color)" : "transparent",
-                    color: active ? "var(--bg-color)" : "var(--text-color)",
+                    backgroundColor: active
+                      ? "color-mix(in srgb, var(--main-color) 28%, transparent)"
+                      : "transparent",
+                    border: active
+                      ? "1px solid var(--main-color)"
+                      : "1px solid transparent",
                   }}
                   title={PIECE_NAMES[p]}
+                  aria-label={`Attacker ${PIECE_NAMES[p]}`}
                 >
-                  {PIECE_GLYPHS.w[p]}
+                  <ChessPiece2D type={p} color="w" className="w-5 h-5" />
                 </button>
               );
             })}
@@ -127,14 +132,19 @@ export const KillLabPanel = React.memo(function KillLabPanel({
                   key={p}
                   type="button"
                   onClick={() => setVictim(p)}
-                  className="h-7 rounded-lg flex items-center justify-center text-sm transition-colors"
+                  className="h-8 rounded-lg flex items-center justify-center transition-colors"
                   style={{
-                    backgroundColor: active ? "var(--main-color)" : "transparent",
-                    color: active ? "var(--bg-color)" : "var(--text-color)",
+                    backgroundColor: active
+                      ? "color-mix(in srgb, var(--main-color) 28%, transparent)"
+                      : "transparent",
+                    border: active
+                      ? "1px solid var(--main-color)"
+                      : "1px solid transparent",
                   }}
                   title={PIECE_NAMES[p]}
+                  aria-label={`Target ${PIECE_NAMES[p]}`}
                 >
-                  {PIECE_GLYPHS.b[p]}
+                  <ChessPiece2D type={p} color="b" className="w-5 h-5" />
                 </button>
               );
             })}
@@ -187,8 +197,11 @@ export const KillLabPanel = React.memo(function KillLabPanel({
         </p>
       </div>
 
-      {/* Trigger Controls */}
-      <div className="flex items-center gap-2">
+      {/* Trigger Controls (sticky above bottom nav on mobile) */}
+      <div
+        className="sticky bottom-[calc(54px+env(safe-area-inset-bottom))] lg:static z-20 -mx-1 px-1 py-2 lg:p-0 rounded-2xl flex items-center gap-2"
+        style={{ backgroundColor: "var(--sub-alt-color)" }}
+      >
         <button
           type="button"
           onClick={() => onTrigger(attacker, victim, selectedKill)}

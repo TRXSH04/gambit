@@ -47,26 +47,39 @@ export const ThemeSwitcherModal = React.memo(function ThemeSwitcherModal({
   const [filter, setFilter] = useState<ThemeFilter>("all");
   const deferredQuery = useDeferredValue(query);
   const inputRef = useRef<HTMLInputElement>(null);
+  const wasOpenRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  const onRevertPreviewRef = useRef(onRevertPreview);
+
+  onCloseRef.current = onClose;
+  onRevertPreviewRef.current = onRevertPreview;
 
   useEffect(() => {
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+
     if (!open) return;
-    setQuery("");
-    const raf = requestAnimationFrame(() => inputRef.current?.focus());
+
+    let raf = 0;
+    if (justOpened) {
+      setQuery("");
+      raf = requestAnimationFrame(() => inputRef.current?.focus());
+    }
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        onRevertPreview();
-        onClose();
+        onRevertPreviewRef.current();
+        onCloseRef.current();
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => {
-      cancelAnimationFrame(raf);
+      if (raf) cancelAnimationFrame(raf);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [open, onClose, onRevertPreview]);
+  }, [open]);
 
   const results = useMemo(() => {
     const list = searchThemes(deferredQuery, filter, favorites);
@@ -91,12 +104,12 @@ export const ThemeSwitcherModal = React.memo(function ThemeSwitcherModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] px-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-start justify-center pt-0 sm:pt-[10vh] px-0 sm:px-4"
       style={{ backgroundColor: "rgba(0, 0, 0, 0.52)" }}
       onClick={handleClose}
     >
       <div
-        className="anim-modal-in surface-elevated w-full max-w-2xl rounded-3xl overflow-hidden flex flex-col max-h-[78vh]"
+        className="anim-modal-in surface-elevated w-full max-w-2xl rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col max-h-[85dvh] sm:max-h-[78vh] pb-[env(safe-area-inset-bottom)] sm:pb-0"
         onClick={(e) => e.stopPropagation()}
         onMouseLeave={onRevertPreview}
       >
@@ -128,7 +141,7 @@ export const ThemeSwitcherModal = React.memo(function ThemeSwitcherModal({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search 188 themes..."
-                className="w-full bg-transparent outline-none text-xs font-mono-num placeholder:opacity-50"
+                className="w-full bg-transparent outline-none text-base sm:text-xs font-mono-num placeholder:opacity-50"
                 style={{ color: "var(--text-color)" }}
               />
               {query && (
@@ -195,7 +208,7 @@ export const ThemeSwitcherModal = React.memo(function ThemeSwitcherModal({
                         onClose();
                       }
                     }}
-                    className="group flex items-center justify-between gap-2 px-3 py-2 rounded-2xl border transition-colors"
+                    className="theme-list-item group flex items-center justify-between gap-2 px-3 py-2 rounded-2xl border transition-colors"
                     style={{
                       backgroundColor: isActive
                         ? "color-mix(in srgb, var(--main-color) 14%, transparent)"

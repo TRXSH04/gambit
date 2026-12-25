@@ -10,7 +10,6 @@ import {
   Link2,
   Loader2,
   LogOut,
-  Pause,
   Pencil,
   RotateCcw,
 } from "lucide-react";
@@ -23,18 +22,15 @@ import type {
   PieceColor,
   SessionScore,
 } from "@/types/chess";
-import type { PlayerRole } from "@/types/room";
+import type { PlayerRole, RoomClockState } from "@/types/room";
 import type { SyncTransportStatus } from "@/lib/roomClient";
-import {
-  PIECE_GLYPHS,
-  formatClockMs,
-  sortCapturedPieces,
-} from "./uiHelpers";
+import { ChessPiece2D } from "./ChessPiece2D";
+import { LiveClock } from "./LiveClock";
+import { sortCapturedPieces } from "./uiHelpers";
 
 interface PlayerPlateInfo {
   name: string;
   color: PieceColor;
-  clockMs: number | null;
   activeTurn: boolean;
   connected?: boolean;
   isMe?: boolean;
@@ -48,6 +44,7 @@ interface MatchSidebarProps {
   captured: CapturedState;
   topPlayer: PlayerPlateInfo;
   bottomPlayer: PlayerPlateInfo;
+  clocks: RoomClockState | null;
   clocksPausedForCutscene: boolean;
   // Session score
   sessionScore: SessionScore;
@@ -91,6 +88,7 @@ export const MatchSidebar = React.memo(function MatchSidebar({
   captured,
   topPlayer,
   bottomPlayer,
+  clocks,
   clocksPausedForCutscene,
   sessionScore,
   scoreLeftLabel,
@@ -169,7 +167,6 @@ export const MatchSidebar = React.memo(function MatchSidebar({
     const capturedColor: PieceColor = player.color === "w" ? "b" : "w";
     const advantage =
       player.color === "w" ? captured.materialDelta : -captured.materialDelta;
-    const isLowTime = player.clockMs !== null && player.clockMs <= 20_000;
 
     return (
       <div
@@ -211,7 +208,7 @@ export const MatchSidebar = React.memo(function MatchSidebar({
                     if (trimmed) onRenameMe(trimmed);
                     setEditingName(false);
                   }}
-                  className="w-full bg-transparent border-b text-xs font-medium outline-none"
+                  className="w-full bg-transparent border-b text-base sm:text-xs font-medium outline-none"
                   style={{ color: "var(--text-color)" }}
                 />
               </form>
@@ -242,49 +239,30 @@ export const MatchSidebar = React.memo(function MatchSidebar({
             )}
           </div>
 
-          <div className="flex items-center gap-1 min-h-[16px] text-xs leading-none text-sub">
-            <span className="truncate tracking-tight">
-              {capturedByPlayer.map((p, idx) => (
-                <span key={`${p}-${idx}`}>{PIECE_GLYPHS[capturedColor][p]}</span>
-              ))}
-            </span>
+          <div className="flex items-center gap-0.5 min-h-[16px] overflow-hidden">
+            {capturedByPlayer.map((p, idx) => (
+              <ChessPiece2D
+                key={`${p}-${idx}`}
+                type={p}
+                color={capturedColor}
+                className="w-4 h-4 -ml-1 first:ml-0 shrink-0"
+              />
+            ))}
             {advantage > 0 && (
-              <span className="text-[10px] font-mono-num text-main font-semibold ml-0.5">
+              <span className="text-[10px] font-mono-num text-main font-semibold ml-1">
                 +{advantage}
               </span>
             )}
           </div>
         </div>
 
-        {/* Clock */}
-        {player.clockMs !== null && (
-          <div className="flex flex-col items-end gap-0.5 shrink-0">
-            <div
-              className="px-2.5 py-1 rounded-xl font-mono-num text-sm font-semibold tracking-tight"
-              style={{
-                backgroundColor: player.activeTurn
-                  ? isLowTime
-                    ? "color-mix(in srgb, var(--error-color) 20%, transparent)"
-                    : "color-mix(in srgb, var(--main-color) 16%, transparent)"
-                  : "color-mix(in srgb, var(--sub-alt-color) 65%, transparent)",
-                color:
-                  player.activeTurn && isLowTime
-                    ? "var(--error-color)"
-                    : player.activeTurn
-                    ? "var(--text-color)"
-                    : "var(--sub-color)",
-              }}
-            >
-              {formatClockMs(player.clockMs)}
-            </div>
-            {clocksPausedForCutscene && player.activeTurn && (
-              <span className="inline-flex items-center gap-0.5 text-[10px] font-mono-num text-sub">
-                <Pause className="w-2.5 h-2.5" />
-                paused
-              </span>
-            )}
-          </div>
-        )}
+        {/* Isolated Live Clock */}
+        <LiveClock
+          clocks={clocks}
+          color={player.color}
+          paused={clocksPausedForCutscene}
+          activeTurn={player.activeTurn}
+        />
       </div>
     );
   };

@@ -2007,24 +2007,40 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
 
             {cameraMode === "2d" && (
               <div
-                className={`absolute inset-0 z-10 transition-opacity duration-[60ms] ${
+                className={`absolute inset-0 z-10 ${
+                  isFullscreen ? "p-0" : "p-0 lg:p-3"
+                } transition-opacity duration-[60ms] ${
                   activeCutscene
                     ? "opacity-0 pointer-events-none"
                     : "opacity-100"
                 }`}
+                style={{ backgroundColor: "var(--sub-alt-color)" }}
               >
-                <Board2D
-                  fen={activeFen}
-                  orientation={orientation}
-                  theme={activeTheme}
-                  interactive={canInteractBoard}
-                  selectedSquare={selectedSquare}
-                  legalTargets={legalTargets}
-                  lastMove={activeLastMove}
-                  checkSquare={activeCheckSquare}
-                  onSquareClick={handleSquareClick}
-                  onMoveDrop={handleMoveDrop}
-                />
+                <div
+                  className="w-full h-full flex items-center justify-center"
+                  style={{ containerType: "size" }}
+                >
+                  <div
+                    className="rounded-none sm:rounded-xl overflow-hidden"
+                    style={{
+                      width: "min(100cqw, 100cqh)",
+                      height: "min(100cqw, 100cqh)",
+                    }}
+                  >
+                    <Board2D
+                      fen={activeFen}
+                      orientation={orientation}
+                      theme={activeTheme}
+                      interactive={canInteractBoard}
+                      selectedSquare={selectedSquare}
+                      legalTargets={legalTargets}
+                      lastMove={activeLastMove}
+                      checkSquare={activeCheckSquare}
+                      onSquareClick={handleSquareClick}
+                      onMoveDrop={handleMoveDrop}
+                    />
+                  </div>
+                </div>
               </div>
             )}
 
@@ -2035,8 +2051,8 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
               onSkip={handleSkipCutscene}
             />
 
-            {/* Discreet status pill when idle — crisp translucent surface, ZERO backdrop-filter */}
-            {!activeCutscene && !isFullscreen && (
+            {/* Discreet status pill when idle in 3D mode — crisp translucent surface, ZERO backdrop-filter */}
+            {!activeCutscene && !isFullscreen && cameraMode === "3d" && (
               <div className="hidden lg:block pointer-events-none absolute bottom-3.5 left-3.5 z-20">
                 <div
                   className="surface-pill-solid inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] font-mono-num font-medium"

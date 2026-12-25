@@ -166,10 +166,10 @@ class ProceduralSoundEngine {
 
         const chaosMakeup = ctx.createGain();
 
-        // Warm low-pass after overdrive: kills shrill squeaks/aliasing while keeping thick boom
+        // Crisp low-pass after overdrive: lets punch & clarity through while blocking harsh aliasing
         const chaosLPF = ctx.createBiquadFilter();
         chaosLPF.type = "lowpass";
-        chaosLPF.frequency.setValueAtTime(1350, now);
+        chaosLPF.frequency.setValueAtTime(4200, now);
         chaosLPF.Q.setValueAtTime(0.6, now);
 
         // Parallel Procedural Stereo Arena Reverb
@@ -188,7 +188,7 @@ class ProceduralSoundEngine {
 
         const reverbLPF = ctx.createBiquadFilter();
         reverbLPF.type = "lowpass";
-        reverbLPF.frequency.setValueAtTime(1200, now);
+        reverbLPF.frequency.setValueAtTime(3200, now);
 
         // Wire Chaos DSP chain
         chaosInput.connect(subShelf);
@@ -370,11 +370,11 @@ class ProceduralSoundEngine {
 
     // Calm Bus stays polite (~0.42 in unhinged so capture #1 erupts +10 dB hotter!)
     const calmTarget = isUnhinged ? 0.42 : 0.66;
-    const chaosDrive = isUnhinged ? 1.68 : 1.04;
-    const subDb = isUnhinged ? 11.5 : 6.0;
-    const presDb = isUnhinged ? -4.5 : -2.5;
-    const makeupTarget = isUnhinged ? 1.32 : 0.98;
-    const wetTarget = isUnhinged ? 0.34 : 0.22;
+    const chaosDrive = isUnhinged ? 1.65 : 1.04;
+    const subDb = isUnhinged ? 10.5 : 5.5;
+    const presDb = isUnhinged ? 0.0 : 0.0;
+    const makeupTarget = isUnhinged ? 1.3 : 0.98;
+    const wetTarget = isUnhinged ? 0.32 : 0.22;
 
     this.shaper.curve = isUnhinged ? this.unhingedCurve : this.balancedCurve;
 

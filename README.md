@@ -2,6 +2,8 @@
 
 A calm, minimalist 3D chess platform built with frosted-glass surfaces, full Monkeytype theme support, and instant online friend rooms.
 
+**Live app:** https://play-gambit.vercel.app
+
 ## Features
 
 - **Online 1v1 Friend Rooms:** Create a room with `Untimed`, `3+2`, `5+0`, or `10+0` time controls and share a short 6-character code or link. Supports live spectators, rematch color-swapping, and head-to-head session scoring.

@@ -6,10 +6,12 @@ export const metadata: Metadata = {
   title: "gambit — Minimal 3D Chess",
   description:
     "Minimal frosted-glass 3D chess with 188 themes, Esc command palette, local play, bot opponent, and instant friend rooms.",
+  metadataBase: new URL("https://play-gambit.vercel.app"),
   openGraph: {
     title: "gambit — Minimal 3D Chess",
     description:
       "Minimal frosted-glass 3D chess with 188 themes, Esc command palette, and instant friend rooms.",
+    url: "https://play-gambit.vercel.app",
     siteName: "gambit",
     type: "website",
   },

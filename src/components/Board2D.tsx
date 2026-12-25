@@ -307,11 +307,19 @@ interface ActiveDragState {
   sourceSlotEl: HTMLDivElement | null;
 }
 
+interface ArmedArrowState {
+  from: Square;
+  color: string;
+}
+
 interface RightDragState {
   startSq: Square;
   lastSq: Square | null;
   color: string;
   trigger: "right" | "modifier";
+  hadPremove: boolean;
+  armedFrom: Square | null;
+  armedColor: string | null;
 }
 
 export const Board2D: React.FC<Board2DProps> = ({
@@ -334,13 +342,19 @@ export const Board2D: React.FC<Board2DProps> = ({
   const pieces: ParsedPiece[] = useMemo(() => parseFenToPieces(fen), [fen]);
   const activeTurn = useMemo(() => parseFenTurn(fen), [fen]);
 
-  // Right-click drawn arrows & square highlights (cleared on left-click or new move)
+  // Right-click drawn arrows, armed click-to-start arrow & square highlights (cleared on left-click or new move)
   const [drawnArrows, setDrawnArrows] = useState<DrawnArrow[]>([]);
   const [highlightedSquares, setHighlightedSquares] = useState<Record<string, string>>({});
+  const [armedArrow, setArmedArrow] = useState<ArmedArrowState | null>(null);
 
   const hasAnnotationsRef = useRef(false);
   hasAnnotationsRef.current =
     drawnArrows.length > 0 || Object.keys(highlightedSquares).length > 0;
+  const armedArrowRef = useRef<ArmedArrowState | null>(null);
+  armedArrowRef.current = armedArrow;
+  const armedLastHoverRef = useRef<Square | null>(null);
+  const premoveRef = useRef(premove);
+  premoveRef.current = premove;
 
   const pieceBySquare = useMemo(() => {
     const map = new Map<Square, ParsedPiece>();
@@ -400,6 +414,57 @@ export const Board2D: React.FC<Board2DProps> = ({
     }
   }, []);
 
+  const renderPreviewArrow = useCallback(
+    (from: Square, to: Square | null, color: string) => {
+      const pathEl = previewArrowPathRef.current;
+      if (!pathEl) return;
+      if (to && to !== from) {
+        const d = buildSvgArrowPath(from, to, orientationRef.current);
+        pathEl.setAttribute("d", d);
+        pathEl.setAttribute("fill", color);
+        pathEl.style.opacity = "0.58";
+        pathEl.style.display = "";
+      } else {
+        hidePreviewArrow();
+      }
+    },
+    [hidePreviewArrow]
+  );
+
+  const cancelArmedArrow = useCallback(() => {
+    if (!armedArrowRef.current && armedLastHoverRef.current === null) return;
+    armedArrowRef.current = null;
+    armedLastHoverRef.current = null;
+    setArmedArrow(null);
+    hidePreviewArrow();
+  }, [hidePreviewArrow]);
+
+  const toggleSquareHighlight = useCallback((sq: Square, color: string) => {
+    setHighlightedSquares((prev) => {
+      if (prev[sq] === color) {
+        const next = { ...prev };
+        delete next[sq];
+        return next;
+      }
+      return { ...prev, [sq]: color };
+    });
+  }, []);
+
+  const toggleArrow = useCallback((from: Square, to: Square, color: string) => {
+    setDrawnArrows((prev) => {
+      const idx = prev.findIndex((a) => a.from === from && a.to === to);
+      if (idx >= 0) {
+        if (prev[idx].color === color) {
+          return [...prev.slice(0, idx), ...prev.slice(idx + 1)];
+        }
+        const next = [...prev];
+        next[idx] = { from, to, color };
+        return next;
+      }
+      return [...prev, { from, to, color }];
+    });
+  }, []);
+
   const detachArrowListeners = useCallback(() => {
     if (arrowListenersCleanupRef.current) {
       arrowListenersCleanupRef.current();
@@ -418,35 +483,42 @@ export const Board2D: React.FC<Board2DProps> = ({
       const targetSq = endSq ?? rState.lastSq;
       if (!targetSq) return;
 
-      if (targetSq === rState.startSq) {
-        // Toggle square highlight (same color removes; different color updates)
-        setHighlightedSquares((prev) => {
-          if (prev[rState.startSq] === rState.color) {
-            const next = { ...prev };
-            delete next[rState.startSq];
-            return next;
-          }
-          return { ...prev, [rState.startSq]: rState.color };
-        });
-      } else {
-        // Toggle arrow (same from/to/color removes; different color updates; else adds)
-        setDrawnArrows((prev) => {
-          const idx = prev.findIndex(
-            (a) => a.from === rState.startSq && a.to === targetSq
+      if (targetSq !== rState.startSq) {
+        // Dragged arrow (right-drag or modifier+left-drag)
+        toggleArrow(rState.startSq, targetSq, rState.color);
+      } else if (rState.trigger === "modifier") {
+        // Modifier + left-click on same square toggles square highlight
+        toggleSquareHighlight(rState.startSq, rState.color);
+      } else if (rState.armedFrom !== null) {
+        // Second right-click while an arrow was already armed
+        if (rState.startSq === rState.armedFrom) {
+          // Double right-click on same square toggles square highlight
+          toggleSquareHighlight(
+            rState.startSq,
+            rState.armedColor ?? rState.color
           );
-          if (idx >= 0) {
-            if (prev[idx].color === rState.color) {
-              return [...prev.slice(0, idx), ...prev.slice(idx + 1)];
-            }
-            const next = [...prev];
-            next[idx] = { from: rState.startSq, to: targetSq, color: rState.color };
-            return next;
-          }
-          return [...prev, { from: rState.startSq, to: targetSq, color: rState.color }];
-        });
+        } else {
+          toggleArrow(
+            rState.armedFrom,
+            rState.startSq,
+            rState.armedColor ?? rState.color
+          );
+        }
+      } else if (rState.hadPremove) {
+        // Right-click cancelled an existing premove; don't also arm a sticky arrow
+        return;
+      } else {
+        // Single right-click arms ("starts") an arrow from this square
+        const nextArmed: ArmedArrowState = {
+          from: rState.startSq,
+          color: rState.color,
+        };
+        armedArrowRef.current = nextArmed;
+        armedLastHoverRef.current = rState.startSq;
+        setArmedArrow(nextArmed);
       }
     },
-    [detachArrowListeners, hidePreviewArrow]
+    [detachArrowListeners, hidePreviewArrow, toggleArrow, toggleSquareHighlight]
   );
 
   const updatePreviewForPoint = useCallback(
@@ -465,24 +537,41 @@ export const Board2D: React.FC<Board2DProps> = ({
       if (curSq === rState.lastSq) return;
       rState.lastSq = curSq;
 
-      const pathEl = previewArrowPathRef.current;
-      if (pathEl) {
-        if (curSq && curSq !== rState.startSq) {
-          const d = buildSvgArrowPath(
-            rState.startSq,
-            curSq,
-            orientationRef.current
-          );
-          pathEl.setAttribute("d", d);
-          pathEl.setAttribute("fill", rState.color);
-          pathEl.style.opacity = "0.58";
-          pathEl.style.display = "";
-        } else {
-          hidePreviewArrow();
-        }
+      if (
+        rState.armedFrom !== null &&
+        curSq === rState.startSq &&
+        rState.startSq !== rState.armedFrom
+      ) {
+        renderPreviewArrow(
+          rState.armedFrom,
+          rState.startSq,
+          rState.armedColor ?? rState.color
+        );
+      } else {
+        renderPreviewArrow(rState.startSq, curSq, rState.color);
       }
     },
-    [hidePreviewArrow]
+    [renderPreviewArrow]
+  );
+
+  const updateArmedPreviewForPoint = useCallback(
+    (clientX: number, clientY: number) => {
+      const armed = armedArrowRef.current;
+      const boardEl = boardRef.current;
+      if (!armed || !boardEl) return;
+
+      const rect = boardEl.getBoundingClientRect();
+      const curSq = clientPointToSquare(
+        clientX,
+        clientY,
+        rect,
+        orientationRef.current
+      );
+      if (curSq === armedLastHoverRef.current) return;
+      armedLastHoverRef.current = curSq;
+      renderPreviewArrow(armed.from, curSq, armed.color);
+    },
+    [renderPreviewArrow]
   );
 
   const clearAnnotations = useCallback(() => {
@@ -508,11 +597,14 @@ export const Board2D: React.FC<Board2DProps> = ({
     }
   }, []);
 
-  // Clear drawn arrows & highlights whenever position (FEN) changes
+  // Clear drawn arrows, armed state & highlights whenever position (FEN) changes
   useEffect(() => {
     setDrawnArrows([]);
     setHighlightedSquares({});
     rightDragRef.current = null;
+    armedArrowRef.current = null;
+    armedLastHoverRef.current = null;
+    setArmedArrow(null);
     detachArrowListeners();
     hidePreviewArrow();
   }, [fen, detachArrowListeners, hidePreviewArrow]);
@@ -521,9 +613,43 @@ export const Board2D: React.FC<Board2DProps> = ({
   useEffect(() => {
     return () => {
       rightDragRef.current = null;
+      armedArrowRef.current = null;
+      armedLastHoverRef.current = null;
       detachArrowListeners();
     };
   }, [detachArrowListeners]);
+
+  // Cancel armed click-to-start arrow on Escape (capture phase so Command Palette does not open),
+  // outside click, or window blur.
+  useEffect(() => {
+    if (!armedArrow) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cancelArmedArrow();
+      }
+    };
+    const onWinPointerDown = (ev: PointerEvent) => {
+      const el = boardRef.current;
+      if (el && !el.contains(ev.target as Node)) {
+        cancelArmedArrow();
+      }
+    };
+    const onWinBlur = () => {
+      cancelArmedArrow();
+    };
+
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    window.addEventListener("pointerdown", onWinPointerDown);
+    window.addEventListener("blur", onWinBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
+      window.removeEventListener("pointerdown", onWinPointerDown);
+      window.removeEventListener("blur", onWinBlur);
+    };
+  }, [armedArrow, cancelArmedArrow]);
 
   // Cancel any active drag cleanly if board control or position changes mid-drag
   const canControlBoard = interactive || canPremove;
@@ -537,7 +663,8 @@ export const Board2D: React.FC<Board2DProps> = ({
       detachArrowListeners();
       hidePreviewArrow();
     }
-  }, [canControlBoard, fen, orientation, cleanupDragVisuals, detachArrowListeners, hidePreviewArrow]);
+    cancelArmedArrow();
+  }, [canControlBoard, fen, orientation, cleanupDragVisuals, detachArrowListeners, hidePreviewArrow, cancelArmedArrow]);
 
   // Smooth GPU transform glide (~135ms) on non-drag moves (taps, opponent moves, bot replies)
   useLayoutEffect(() => {
@@ -627,6 +754,7 @@ export const Board2D: React.FC<Board2DProps> = ({
       const isArrowDrag = e.button === 2 || (e.button === 0 && hasModifier);
       if (isArrowDrag) {
         e.preventDefault();
+        const hadPremove = premoveRef.current !== null;
         onCancelPremoveRef.current?.();
 
         const rect = boardEl.getBoundingClientRect();
@@ -639,14 +767,28 @@ export const Board2D: React.FC<Board2DProps> = ({
         if (!startSq) return;
 
         const trigger: "right" | "modifier" = e.button === 2 ? "right" : "modifier";
+        const prevArmed = trigger === "right" ? armedArrowRef.current : null;
+        if (armedArrowRef.current) {
+          armedArrowRef.current = null;
+          armedLastHoverRef.current = null;
+          setArmedArrow(null);
+        }
+
         detachArrowListeners();
         rightDragRef.current = {
           startSq,
           lastSq: startSq,
           color: getAnnotationColor(e, trigger),
           trigger,
+          hadPremove,
+          armedFrom: prevArmed?.from ?? null,
+          armedColor: prevArmed?.color ?? null,
         };
-        hidePreviewArrow();
+        if (prevArmed && startSq !== prevArmed.from) {
+          renderPreviewArrow(prevArmed.from, startSq, prevArmed.color);
+        } else {
+          hidePreviewArrow();
+        }
 
         // Track on window WITHOUT setPointerCapture so Windows Precision Touchpads
         // (secondary click drop / 2-finger slide) keep updating smoothly everywhere.
@@ -691,6 +833,25 @@ export const Board2D: React.FC<Board2DProps> = ({
       }
 
       if (e.pointerType === "mouse" && e.button !== 0) return;
+
+      // If a click-to-start arrow is armed, left-click commits (or cancels on same square)
+      // without clearing existing annotations or selecting/moving pieces.
+      if (armedArrowRef.current) {
+        e.preventDefault();
+        const armed = armedArrowRef.current;
+        const rect = boardEl.getBoundingClientRect();
+        const sq = clientPointToSquare(
+          e.clientX,
+          e.clientY,
+          rect,
+          orientationRef.current
+        );
+        cancelArmedArrow();
+        if (sq && sq !== armed.from) {
+          toggleArrow(armed.from, sq, armed.color);
+        }
+        return;
+      }
 
       // Left-click anywhere on the board clears all drawn arrows & square highlights
       clearAnnotations();
@@ -745,7 +906,16 @@ export const Board2D: React.FC<Board2DProps> = ({
         sourceSlotEl: isControllablePiece ? pieceSlotMapRef.current.get(sq) ?? null : null,
       };
     },
-    [clearAnnotations, commitArrowDrag, detachArrowListeners, hidePreviewArrow, updatePreviewForPoint]
+    [
+      cancelArmedArrow,
+      clearAnnotations,
+      commitArrowDrag,
+      detachArrowListeners,
+      hidePreviewArrow,
+      renderPreviewArrow,
+      toggleArrow,
+      updatePreviewForPoint,
+    ]
   );
 
   const handlePointerMove = useCallback(
@@ -754,6 +924,12 @@ export const Board2D: React.FC<Board2DProps> = ({
       // (deliberately NOT gated by pointerId so multi-finger touchpad slides stay smooth)
       if (rightDragRef.current) {
         updatePreviewForPoint(e.clientX, e.clientY);
+        return;
+      }
+
+      // Live zero-setState preview arrow while a click-to-start arrow is armed
+      if (armedArrowRef.current) {
+        updateArmedPreviewForPoint(e.clientX, e.clientY);
         return;
       }
 
@@ -816,8 +992,15 @@ export const Board2D: React.FC<Board2DProps> = ({
         }
       }
     },
-    [updatePreviewForPoint]
+    [updateArmedPreviewForPoint, updatePreviewForPoint]
   );
+
+  const handlePointerLeave = useCallback(() => {
+    if (armedArrowRef.current && !rightDragRef.current) {
+      armedLastHoverRef.current = null;
+      hidePreviewArrow();
+    }
+  }, [hidePreviewArrow]);
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -905,6 +1088,7 @@ export const Board2D: React.FC<Board2DProps> = ({
   const lastToVis = lastMove ? squareToVisual(lastMove.to, orientation) : null;
   const premoveFromVis = premove ? squareToVisual(premove.from, orientation) : null;
   const premoveToVis = premove ? squareToVisual(premove.to, orientation) : null;
+  const armedVis = armedArrow ? squareToVisual(armedArrow.from, orientation) : null;
   const selectedVis = selectedSquare ? squareToVisual(selectedSquare, orientation) : null;
   const checkVis = checkSquare ? squareToVisual(checkSquare, orientation) : null;
 
@@ -939,6 +1123,7 @@ export const Board2D: React.FC<Board2DProps> = ({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerCancel}
       onLostPointerCapture={handlePointerCancel}
+      onPointerLeave={handlePointerLeave}
       style={{
         touchAction: "none",
         WebkitUserSelect: "none",
@@ -946,7 +1131,11 @@ export const Board2D: React.FC<Board2DProps> = ({
         borderColor: palette.borderColor,
       }}
       className={`relative aspect-square w-full overflow-hidden rounded-[6px] border select-none shadow-lg ${
-        canControlBoard ? "cursor-pointer" : "cursor-default"
+        armedArrow
+          ? "cursor-crosshair"
+          : canControlBoard
+            ? "cursor-pointer"
+            : "cursor-default"
       }`}
     >
       {/* Layer 1: Memoized 64-square static checkerboard & corner coordinates */}
@@ -1007,6 +1196,16 @@ export const Board2D: React.FC<Board2DProps> = ({
             }}
           />
         ))}
+        {armedVis && armedArrow && (
+          <div
+            className="absolute top-0 left-0 h-[12.5%] w-[12.5%]"
+            style={{
+              transform: `translate3d(${armedVis.col * 100}%, ${armedVis.row * 100}%, 0)`,
+              backgroundColor: `${armedArrow.color}38`,
+              boxShadow: `inset 0 0 0 3px ${armedArrow.color}`,
+            }}
+          />
+        )}
         {selectedVis && (
           <div
             className="absolute top-0 left-0 h-[12.5%] w-[12.5%]"

@@ -449,6 +449,8 @@ function paintBoardLabels(canvas: HTMLCanvasElement, textColor: string): void {
 interface InnerSceneProps extends ChessSceneProps {
   controlsRef: MutableRefObject<OrbitControlsLike | null>;
   debugPillRef: MutableRefObject<HTMLDivElement | null>;
+  containerRef: MutableRefObject<HTMLDivElement | null>;
+  onCanvasMissedRef: MutableRefObject<(() => void) | null>;
 }
 
 function ChessSceneInner({
@@ -474,6 +476,8 @@ function ChessSceneInner({
   onPlaySfx,
   controlsRef,
   debugPillRef,
+  containerRef,
+  onCanvasMissedRef,
 }: InnerSceneProps) {
   const { gl, scene, camera, invalidate } = useThree();
 
@@ -1152,9 +1156,16 @@ function ChessSceneInner({
 
   const [drawnArrows, setDrawnArrows] = useState<DrawnArrow3D[]>([]);
   const [highlightedSquares, setHighlightedSquares] = useState<Record<string, string>>({});
+  const [armedArrow, setArmedArrow] = useState<{ from: Square; color: string } | null>(null);
   const hasAnnotationsRef = useRef(false);
   hasAnnotationsRef.current =
     drawnArrows.length > 0 || Object.keys(highlightedSquares).length > 0;
+  const armedArrowRef = useRef<{ from: Square; color: string } | null>(null);
+  armedArrowRef.current = armedArrow;
+  const armedLastHoverRef = useRef<Square | null>(null);
+  const premoveRef = useRef(premove);
+  premoveRef.current = premove;
+  const suppressNextLeftClickRef = useRef(false);
 
   const previewArrowMeshRef = useRef<THREE.Mesh>(null);
   const previewArrowGeomRef = useRef<THREE.BufferGeometry | null>(null);
@@ -1163,6 +1174,9 @@ function ChessSceneInner({
     lastSq: Square | null;
     color: string;
     trigger: "right" | "modifier";
+    hadPremove: boolean;
+    armedFrom: Square | null;
+    armedColor: string | null;
   } | null>(null);
   const arrowListenersCleanupRef = useRef<(() => void) | null>(null);
 
@@ -1229,6 +1243,44 @@ function ChessSceneInner({
     invalidate();
   }, [invalidate]);
 
+  const cancelArmedArrow = useCallback(() => {
+    if (!armedArrowRef.current && armedLastHoverRef.current === null) return;
+    armedArrowRef.current = null;
+    armedLastHoverRef.current = null;
+    setArmedArrow(null);
+    clearPreviewArrow();
+    if (typeof document !== "undefined") {
+      document.body.style.cursor = "default";
+    }
+    invalidate();
+  }, [clearPreviewArrow, invalidate]);
+
+  const toggleSquareHighlight3D = useCallback((sq: Square, color: string) => {
+    setHighlightedSquares((prev) => {
+      if (prev[sq] === color) {
+        const next = { ...prev };
+        delete next[sq];
+        return next;
+      }
+      return { ...prev, [sq]: color };
+    });
+  }, []);
+
+  const toggleArrow3D = useCallback((from: Square, to: Square, color: string) => {
+    setDrawnArrows((prev) => {
+      const idx = prev.findIndex((a) => a.from === from && a.to === to);
+      if (idx >= 0) {
+        if (prev[idx].color === color) {
+          return [...prev.slice(0, idx), ...prev.slice(idx + 1)];
+        }
+        const next = [...prev];
+        next[idx] = { from, to, color };
+        return next;
+      }
+      return [...prev, { from, to, color }];
+    });
+  }, []);
+
   const commitAnnotationDrag = useCallback(
     (endSq: Square | null) => {
       const rState = rightDragRef.current;
@@ -1241,37 +1293,89 @@ function ChessSceneInner({
       const targetSq = endSq ?? rState.lastSq;
       if (!targetSq) return;
 
-      if (targetSq === rState.startSq) {
-        setHighlightedSquares((prev) => {
-          if (prev[rState.startSq] === rState.color) {
-            const next = { ...prev };
-            delete next[rState.startSq];
-            return next;
-          }
-          return { ...prev, [rState.startSq]: rState.color };
-        });
-      } else {
-        setDrawnArrows((prev) => {
-          const idx = prev.findIndex(
-            (a) => a.from === rState.startSq && a.to === targetSq
+      if (targetSq !== rState.startSq) {
+        toggleArrow3D(rState.startSq, targetSq, rState.color);
+      } else if (rState.trigger === "modifier") {
+        toggleSquareHighlight3D(rState.startSq, rState.color);
+      } else if (rState.armedFrom !== null) {
+        if (rState.startSq === rState.armedFrom) {
+          toggleSquareHighlight3D(
+            rState.startSq,
+            rState.armedColor ?? rState.color
           );
-          if (idx >= 0) {
-            if (prev[idx].color === rState.color) {
-              return [...prev.slice(0, idx), ...prev.slice(idx + 1)];
-            }
-            const next = [...prev];
-            next[idx] = { from: rState.startSq, to: targetSq, color: rState.color };
-            return next;
-          }
-          return [...prev, { from: rState.startSq, to: targetSq, color: rState.color }];
-        });
+        } else {
+          toggleArrow3D(
+            rState.armedFrom,
+            rState.startSq,
+            rState.armedColor ?? rState.color
+          );
+        }
+      } else if (rState.hadPremove) {
+        // Right-click cancelled an existing premove; don't also arm a sticky arrow
+        return;
+      } else {
+        const nextArmed = { from: rState.startSq, color: rState.color };
+        armedArrowRef.current = nextArmed;
+        armedLastHoverRef.current = rState.startSq;
+        setArmedArrow(nextArmed);
       }
       invalidate();
     },
-    [clearPreviewArrow, detachArrowListeners, invalidate, restoreControls]
+    [
+      clearPreviewArrow,
+      detachArrowListeners,
+      invalidate,
+      restoreControls,
+      toggleArrow3D,
+      toggleSquareHighlight3D,
+    ]
   );
 
-  // Clear 3D arrows & square highlights on move (FEN change) or cutscene start
+  // Register canvas missed-click handler so clicking empty canvas cancels armed arrow
+  useEffect(() => {
+    onCanvasMissedRef.current = () => {
+      if (armedArrowRef.current) {
+        cancelArmedArrow();
+      }
+    };
+    return () => {
+      onCanvasMissedRef.current = null;
+    };
+  }, [onCanvasMissedRef, cancelArmedArrow]);
+
+  // Cancel armed click-to-start arrow on Escape (capture phase so Command Palette does not open),
+  // pointerdown outside container, or window blur.
+  useEffect(() => {
+    if (!armedArrow) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cancelArmedArrow();
+      }
+    };
+    const onWinPointerDown = (ev: PointerEvent) => {
+      const el = containerRef.current;
+      if (el && !el.contains(ev.target as Node)) {
+        cancelArmedArrow();
+      }
+    };
+    const onWinBlur = () => {
+      cancelArmedArrow();
+    };
+
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    window.addEventListener("pointerdown", onWinPointerDown);
+    window.addEventListener("blur", onWinBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
+      window.removeEventListener("pointerdown", onWinPointerDown);
+      window.removeEventListener("blur", onWinBlur);
+    };
+  }, [armedArrow, containerRef, cancelArmedArrow]);
+
+  // Clear 3D arrows, armed state & square highlights on move (FEN change) or cutscene start
   useEffect(() => {
     setDrawnArrows([]);
     setHighlightedSquares({});
@@ -1280,6 +1384,10 @@ function ChessSceneInner({
       detachArrowListeners();
       restoreControls();
     }
+    armedArrowRef.current = null;
+    armedLastHoverRef.current = null;
+    suppressNextLeftClickRef.current = false;
+    setArmedArrow(null);
     clearPreviewArrow();
   }, [fen, activeCutscene, clearPreviewArrow, detachArrowListeners, restoreControls]);
 
@@ -1290,6 +1398,8 @@ function ChessSceneInner({
         rightDragRef.current = null;
         restoreControls();
       }
+      armedArrowRef.current = null;
+      armedLastHoverRef.current = null;
       detachArrowListeners();
       clearPreviewArrow();
     };
@@ -1464,19 +1574,34 @@ function ChessSceneInner({
       if (isArrowDrag) {
         e.stopPropagation();
         ne.preventDefault?.();
+        const hadPremove = premoveRef.current !== null;
         onCancelPremoveRef.current?.();
         const sq = worldToSquare(e.point.x, e.point.z);
         if (!sq) return;
 
         const trigger: "right" | "modifier" = ne.button === 2 ? "right" : "modifier";
+        const prevArmed = trigger === "right" ? armedArrowRef.current : null;
+        if (armedArrowRef.current) {
+          armedArrowRef.current = null;
+          armedLastHoverRef.current = null;
+          setArmedArrow(null);
+        }
+
         detachArrowListeners();
         rightDragRef.current = {
           startSq: sq,
           lastSq: sq,
           color: getAnnotationColor3D(ne, trigger),
           trigger,
+          hadPremove,
+          armedFrom: prevArmed?.from ?? null,
+          armedColor: prevArmed?.color ?? null,
         };
-        clearPreviewArrow();
+        if (prevArmed && sq !== prevArmed.from) {
+          updatePreviewArrow(prevArmed.from, sq, prevArmed.color);
+        } else {
+          clearPreviewArrow();
+        }
 
         // Pause OrbitControls while drawing an arrow so touchpad drag never spins the board
         cameraRig.cancelTransition();
@@ -1511,18 +1636,36 @@ function ChessSceneInner({
       }
 
       if (ne.button === 0) {
+        if (armedArrowRef.current) {
+          e.stopPropagation();
+          ne.preventDefault?.();
+          suppressNextLeftClickRef.current = true;
+          const armed = armedArrowRef.current;
+          const sq = worldToSquare(e.point.x, e.point.z);
+          cancelArmedArrow();
+          if (sq && sq !== armed.from) {
+            toggleArrow3D(armed.from, sq, armed.color);
+          }
+          invalidate();
+          return;
+        }
+        suppressNextLeftClickRef.current = false;
         clearAnnotations();
       }
     },
     [
       activeCutscene,
       cameraRig,
+      cancelArmedArrow,
       clearAnnotations,
       clearPreviewArrow,
       commitAnnotationDrag,
       controlsRef,
       detachArrowListeners,
+      invalidate,
       restoreControls,
+      toggleArrow3D,
+      updatePreviewArrow,
     ]
   );
 
@@ -1539,7 +1682,33 @@ function ChessSceneInner({
         const sq = worldToSquare(e.point.x, e.point.z);
         if (sq !== rState.lastSq) {
           rState.lastSq = sq;
-          updatePreviewArrow(rState.startSq, sq, rState.color);
+          if (
+            rState.armedFrom !== null &&
+            sq === rState.startSq &&
+            rState.startSq !== rState.armedFrom
+          ) {
+            updatePreviewArrow(
+              rState.armedFrom,
+              rState.startSq,
+              rState.armedColor ?? rState.color
+            );
+          } else {
+            updatePreviewArrow(rState.startSq, sq, rState.color);
+          }
+        }
+        return;
+      }
+
+      if (armedArrowRef.current) {
+        e.stopPropagation();
+        const armed = armedArrowRef.current;
+        const sq = worldToSquare(e.point.x, e.point.z);
+        if (sq !== armedLastHoverRef.current) {
+          armedLastHoverRef.current = sq;
+          updatePreviewArrow(armed.from, sq, armed.color);
+        }
+        if (typeof document !== "undefined") {
+          document.body.style.cursor = "crosshair";
         }
         return;
       }
@@ -1584,14 +1753,23 @@ function ChessSceneInner({
 
   const handlePointerOut = useCallback(() => {
     if (hoverMeshRef.current) hoverMeshRef.current.visible = false;
+    if (armedArrowRef.current && !rightDragRef.current) {
+      armedLastHoverRef.current = null;
+      clearPreviewArrow();
+      invalidate();
+    }
     if (typeof document !== "undefined") {
       document.body.style.cursor = "default";
     }
-  }, []);
+  }, [clearPreviewArrow, invalidate]);
 
   const handlePointerClick = useCallback(
     (e: ThreeEvent<MouseEvent>) => {
       if (e.nativeEvent.button !== 0) return;
+      if (suppressNextLeftClickRef.current) {
+        suppressNextLeftClickRef.current = false;
+        return;
+      }
       if (
         e.nativeEvent.shiftKey ||
         e.nativeEvent.altKey ||
@@ -1633,6 +1811,10 @@ function ChessSceneInner({
   const premoveToPos = useMemo(
     () => (premove ? squareToWorld(premove.to) : null),
     [premove]
+  );
+  const armedPos = useMemo(
+    () => (armedArrow ? squareToWorld(armedArrow.from) : null),
+    [armedArrow]
   );
   const checkPos = useMemo(
     () => (checkSquare ? squareToWorld(checkSquare) : null),
@@ -1802,6 +1984,27 @@ function ChessSceneInner({
           />
         ))}
 
+        {armedPos && armedArrow && (
+          <>
+            <mesh
+              position={[armedPos.x, 0.0048, armedPos.z]}
+              geometry={resources.quadGeom}
+              material={
+                resources.arrowPreviewMats[armedArrow.color] ??
+                resources.arrowPreviewMats[ARROW_COLOR_DEFAULT]
+              }
+            />
+            <mesh
+              position={[armedPos.x, 0.0065, armedPos.z]}
+              geometry={resources.frameRingGeom}
+              material={
+                resources.arrowMats[armedArrow.color] ??
+                resources.arrowMats[ARROW_COLOR_DEFAULT]
+              }
+            />
+          </>
+        )}
+
         {drawnArrows.map((arrow) => (
           <Arrow3DMesh
             key={`${arrow.from}-${arrow.to}`}
@@ -1936,6 +2139,8 @@ function detectMobileDevice(): boolean {
 export function ChessScene(props: ChessSceneProps) {
   const controlsRef = useRef<OrbitControlsLike | null>(null);
   const debugPillRef = useRef<HTMLDivElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const onCanvasMissedRef = useRef<(() => void) | null>(null);
   const [isMobile, setIsMobile] = useState<boolean>(detectMobileDevice);
 
   useEffect(() => {
@@ -1956,11 +2161,13 @@ export function ChessScene(props: ChessSceneProps) {
 
   return (
     <div
+      ref={containerRef}
       className="relative h-full w-full overflow-hidden"
       onContextMenu={(e) => e.preventDefault()}
     >
       <Canvas
         frameloop={paused ? "demand" : "always"}
+        onPointerMissed={() => onCanvasMissedRef.current?.()}
         shadows
         dpr={dpr}
         gl={{
@@ -1980,6 +2187,8 @@ export function ChessScene(props: ChessSceneProps) {
           paused={paused}
           controlsRef={controlsRef}
           debugPillRef={debugPillRef}
+          containerRef={containerRef}
+          onCanvasMissedRef={onCanvasMissedRef}
         />
       </Canvas>
       <div

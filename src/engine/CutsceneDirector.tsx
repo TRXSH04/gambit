@@ -120,7 +120,7 @@ export function CutsceneDirector({
   onHudCue,
   onPlaySfx,
 }: CutsceneDirectorProps) {
-  const { camera } = useThree();
+  const { camera, invalidate } = useThree();
   const sceneGroupRef = useRef<THREE.Group>(null);
   const sessionRef = useRef<ActiveSession | null>(null);
   const pendingCutsceneIdRef = useRef<string | null>(null);
@@ -307,6 +307,7 @@ export function CutsceneDirector({
       };
 
       cameraRig.beginCutscene(camera as THREE.PerspectiveCamera, controlsRef.current);
+      invalidate();
 
       onHudCueRef.current({
         type: "feed_banner",

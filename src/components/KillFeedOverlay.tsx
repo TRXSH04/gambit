@@ -247,7 +247,7 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
       : "var(--main-color)";
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden rounded-3xl select-none">
+    <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden rounded-[inherit] select-none">
       {/* Vignette pulse (GPU opacity only — zero backdrop-filter!) */}
       {vignette && (
         <div
@@ -464,7 +464,7 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
         >
           {/* Red channel offset border & tear slice */}
           <div
-            className="absolute inset-0 anim-glitch-r rounded-3xl"
+            className="absolute inset-0 anim-glitch-r rounded-[inherit]"
             style={{
               boxShadow:
                 "inset 6px 0 0 rgba(255, 24, 68, 0.85), inset -6px 0 0 rgba(255, 24, 68, 0.55), inset 0 0 28px rgba(255, 24, 68, 0.45)",
@@ -483,7 +483,7 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
 
           {/* Cyan channel opposite offset border & tear slice */}
           <div
-            className="absolute inset-0 anim-glitch-c rounded-3xl"
+            className="absolute inset-0 anim-glitch-c rounded-[inherit]"
             style={{
               boxShadow:
                 "inset -6px 0 0 rgba(0, 242, 255, 0.85), inset 6px 0 0 rgba(0, 242, 255, 0.55), inset 0 0 28px rgba(0, 242, 255, 0.45)",
@@ -519,7 +519,7 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
         >
           {hitmarker.crit && (
             <div
-              className="absolute w-28 h-28 rounded-full anim-hitmarker-ring"
+              className="absolute w-22 h-22 sm:w-28 sm:h-28 rounded-full anim-hitmarker-ring"
               style={
                 {
                   border: "3px solid #ff2e4c",
@@ -534,8 +534,8 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
             viewBox="0 0 100 100"
             className={
               hitmarker.crit
-                ? "w-24 h-24 sm:w-28 sm:h-28 anim-hitmarker"
-                : "w-20 h-20 sm:w-24 sm:h-24 anim-hitmarker"
+                ? "w-20 h-20 sm:w-28 sm:h-28 anim-hitmarker"
+                : "w-16 h-16 sm:w-24 sm:h-24 anim-hitmarker"
             }
             style={
               {
@@ -577,10 +577,10 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
       {impactCallout && (
         <div
           key={`co-${impactCallout.nonce}`}
-          className="absolute inset-x-4 top-[22%] sm:top-[24%] flex flex-col items-center justify-center text-center"
+          className="absolute inset-x-3 sm:inset-x-4 top-[16%] sm:top-[24%] flex flex-col items-center justify-center text-center"
         >
           <div
-            className="anim-callout-slam inline-flex flex-col items-center gap-1.5 px-4"
+            className="anim-callout-slam inline-flex flex-col items-center gap-1 sm:gap-1.5 px-2 sm:px-4"
             style={
               {
                 "--cue-ms": `${impactCallout.durationMs}ms`,
@@ -588,7 +588,7 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
             }
           >
             <div
-              className="font-mono-num font-black uppercase italic leading-none tracking-tight text-3xl sm:text-5xl md:text-6xl"
+              className="font-mono-num font-black uppercase italic leading-none tracking-tight text-2xl sm:text-5xl md:text-6xl"
               style={{
                 color: impactCallout.color,
                 textShadow: `0 4px 0 #050608, 0 -2px 0 #050608, 3px 0 0 #050608, -3px 0 0 #050608, 0 0 26px ${impactCallout.color}`,
@@ -597,7 +597,7 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
               {impactCallout.text}
             </div>
             <div
-              className="h-1 w-28 sm:w-40 rounded-full -skew-x-12"
+              className="h-1 w-20 sm:w-40 rounded-full -skew-x-12"
               style={{
                 backgroundColor: impactCallout.color,
                 boxShadow: `0 0 14px ${impactCallout.color}`,
@@ -605,7 +605,7 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
             />
             {impactCallout.subtext && (
               <div
-                className="px-3 py-0.5 rounded-sm font-mono-num font-bold uppercase tracking-[0.22em] text-[11px] sm:text-xs"
+                className="px-2.5 sm:px-3 py-0.5 rounded-sm font-mono-num font-bold uppercase tracking-[0.16em] sm:tracking-[0.22em] text-[10px] sm:text-xs"
                 style={{
                   backgroundColor: "rgba(5, 6, 8, 0.88)",
                   color: impactCallout.color,
@@ -623,18 +623,18 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
       {/* Cinematic Letterbox Bars (ONLY during activeCutscene, GPU transform slide-in) */}
       <div
         key={`lb-top-${activeCutscene.id}`}
-        className="anim-letterbox-top absolute top-0 inset-x-0 h-[7.2%] bg-[#040507] border-b border-white/10"
+        className="anim-letterbox-top absolute top-0 inset-x-0 h-[5%] sm:h-[7.2%] bg-[#040507] border-b border-white/10"
       />
       <div
         key={`lb-bot-${activeCutscene.id}`}
-        className="anim-letterbox-bottom absolute bottom-0 inset-x-0 h-[7.2%] bg-[#040507] border-t border-white/10"
+        className="anim-letterbox-bottom absolute bottom-0 inset-x-0 h-[5%] sm:h-[7.2%] bg-[#040507] border-t border-white/10"
       />
 
       {/* Upgraded Kinetic Kill-Feed Banner (top-center, crisp monospace + glowing accent bars, zero blur) */}
-      <div className="absolute top-[9.5%] inset-x-4 flex justify-center">
+      <div className="absolute top-[6.2%] sm:top-[9.5%] inset-x-2 sm:inset-x-4 flex justify-center">
         <div
           key={`feed-${activeCutscene.id}-${bannerOverride?.nonce ?? 0}`}
-          className="anim-feed-in inline-flex flex-col items-center gap-0.5 px-4 py-2 rounded-full border shadow-2xl"
+          className="anim-feed-in inline-flex flex-col items-center gap-0.5 px-2.5 py-1 sm:px-4 sm:py-2 max-w-[94%] rounded-full border shadow-2xl"
           style={{
             backgroundColor: "rgba(8, 9, 12, 0.92)",
             borderColor: "color-mix(in srgb, var(--main-color) 42%, transparent)",
@@ -642,26 +642,26 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
               "0 10px 28px -6px rgba(0,0,0,0.75), 0 0 18px -6px var(--main-color)",
           }}
         >
-          <div className="flex items-center gap-2.5 text-xs sm:text-sm font-mono-num font-bold uppercase tracking-[0.14em]">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 text-[10px] sm:text-sm font-mono-num font-bold uppercase tracking-[0.08em] sm:tracking-[0.14em] min-w-0">
             <span
-              className="w-1 h-4 rounded-full shrink-0"
+              className="w-1 h-3 sm:h-4 rounded-full shrink-0"
               style={{
                 backgroundColor: accentColor,
                 boxShadow: `0 0 10px ${accentColor}`,
               }}
             />
             <span
-              className="w-2.5 h-2.5 rounded-full shrink-0 border"
+              className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0 border"
               style={{
                 backgroundColor:
                   activeCutscene.attackerColor === "w" ? "#f4f6fa" : "#1c1e22",
                 borderColor: "rgba(255,255,255,0.45)",
               }}
             />
-            <span className="text-[#f4f6fa]">{feedText}</span>
+            <span className="text-[#f4f6fa] truncate">{feedText}</span>
             {activeCutscene.specialType !== "promotion" && (
               <span
-                className="w-2.5 h-2.5 rounded-full shrink-0 border"
+                className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0 border"
                 style={{
                   backgroundColor:
                     activeCutscene.victimColor === "w" ? "#f4f6fa" : "#1c1e22",
@@ -670,7 +670,7 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
               />
             )}
             <span
-              className="w-1 h-4 rounded-full shrink-0"
+              className="w-1 h-3 sm:h-4 rounded-full shrink-0"
               style={{
                 backgroundColor: accentColor,
                 boxShadow: `0 0 10px ${accentColor}`,
@@ -678,7 +678,7 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
             />
           </div>
           {subtext && (
-            <span className="text-[10px] font-mono-num font-semibold uppercase tracking-[0.2em] text-sub">
+            <span className="text-[9px] sm:text-[10px] font-mono-num font-semibold uppercase tracking-[0.16em] sm:tracking-[0.2em] text-sub">
               {subtext}
             </span>
           )}
@@ -686,11 +686,11 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
       </div>
 
       {/* Discreet Skip Pill (bottom-right, sits cleanly over bottom letterbox bar) */}
-      <div className="pointer-events-auto absolute bottom-2.5 sm:bottom-3 right-3.5 sm:right-4">
+      <div className="pointer-events-auto absolute bottom-1.5 sm:bottom-3 right-2 sm:right-4">
         <button
           type="button"
           onClick={onSkip}
-          className="pill-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-mono-num border shadow-md hover:opacity-100"
+          className="pill-btn inline-flex items-center gap-1 sm:gap-1.5 px-2.5 py-1 sm:px-3.5 sm:py-1.5 text-[11px] sm:text-xs font-mono-num border shadow-md hover:opacity-100"
           style={{
             backgroundColor: "rgba(12, 14, 18, 0.9)",
             borderColor: "rgba(255, 255, 255, 0.2)",

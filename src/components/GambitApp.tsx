@@ -465,11 +465,11 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
       typeof window.requestIdleCallback === "function"
     ) {
       const id = window.requestIdleCallback(() => setSceneReady(true), {
-        timeout: 650,
+        timeout: 350,
       });
       return () => window.cancelIdleCallback(id);
     }
-    const timer = window.setTimeout(() => setSceneReady(true), 450);
+    const timer = window.setTimeout(() => setSceneReady(true), 250);
     return () => window.clearTimeout(timer);
   }, [cameraHydrated, sceneReady, cameraMode, activeCutscene]);
 
@@ -1682,6 +1682,9 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
   const handleTriggerLab = useCallback(
     (attacker: PieceType, victim: PieceType, killId: KillId) => {
       soundEngine.unlock();
+      if (typeof window !== "undefined" && window.innerWidth < 1024) {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
       const showcase = buildLabShowcaseFen(attacker, victim, killId);
       const meta = KILL_CATALOG[killId];
       setMode("lab");
@@ -1987,7 +1990,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     : showOnlineLobby
     ? `hidden lg:block relative surface-stage rounded-3xl overflow-hidden lg:h-[min(76vh,680px)] lg:min-h-[380px]${stageShakeClass}`
     : mode === "lab"
-    ? `relative surface-stage rounded-2xl lg:rounded-3xl overflow-hidden w-full max-w-[min(100vw-24px,360px)] mx-auto aspect-square lg:max-w-none lg:mx-0 lg:aspect-auto lg:h-[min(76vh,680px)] lg:min-h-[380px]${stageShakeClass}`
+    ? `relative surface-stage rounded-2xl lg:rounded-3xl overflow-hidden w-full max-w-[min(100vw-16px,400px)] mx-auto aspect-square lg:max-w-none lg:mx-0 lg:aspect-auto lg:h-[min(76vh,680px)] lg:min-h-[380px]${stageShakeClass}`
     : `relative surface-stage rounded-none sm:rounded-2xl lg:rounded-3xl overflow-hidden w-full max-w-[min(100vw,calc(100dvh-230px))] mx-auto aspect-square lg:max-w-none lg:mx-0 lg:aspect-auto lg:h-[min(76vh,680px)] lg:min-h-[380px]${stageShakeClass}`;
 
   return (

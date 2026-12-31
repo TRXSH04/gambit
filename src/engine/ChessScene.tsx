@@ -253,6 +253,25 @@ interface SlideTrack {
 const MAX_LEGAL_INSTANCES = 32;
 const ZERO_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
 
+function isPointNearSegment(
+  p: THREE.Vector3,
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  radiusSq: number,
+  maxT: number,
+  segOut: THREE.Vector3,
+  toPOut: THREE.Vector3
+): boolean {
+  segOut.subVectors(b, a);
+  const lenSq = segOut.lengthSq();
+  if (lenSq < 1e-6) return false;
+  toPOut.subVectors(p, a);
+  const t = toPOut.dot(segOut) / lenSq;
+  if (t < 0 || t > maxT) return false;
+  toPOut.addScaledVector(segOut, -t);
+  return toPOut.lengthSq() < radiusSq;
+}
+
 interface MoodPreset {
   bg: THREE.Color;
   fog: THREE.Color;
@@ -479,7 +498,7 @@ function ChessSceneInner({
   containerRef,
   onCanvasMissedRef,
 }: InnerSceneProps) {
-  const { gl, scene, camera, invalidate } = useThree();
+  const { gl, scene, camera, size, invalidate } = useThree();
 
   // Pre-warm cached Staunton geometries once
   useMemo(() => {
@@ -516,9 +535,9 @@ function ChessSceneInner({
         : null;
 
     if (win?.requestIdleCallback) {
-      idleId = win.requestIdleCallback(prewarm, { timeout: 600 });
+      idleId = win.requestIdleCallback(prewarm, { timeout: 250 });
     } else if (typeof window !== "undefined") {
-      timeoutId = window.setTimeout(prewarm, 200);
+      timeoutId = window.setTimeout(prewarm, 120);
     }
 
     return () => {
@@ -999,17 +1018,22 @@ function ChessSceneInner({
     darkMesh.instanceMatrix.needsUpdate = true;
   }, []);
 
-  // Configure camera mode & orientation smoothly
+  // Configure camera mode, aspect ratio, & orientation smoothly
   const mountedCameraRef = useRef(false);
   useEffect(() => {
     const isInitial = !mountedCameraRef.current;
     mountedCameraRef.current = true;
+    cameraRig.setAspect(size.width / Math.max(1, size.height));
     cameraRig.syncCurrentPose(camera as THREE.PerspectiveCamera, controlsRef.current);
     cameraRig.configureView(cameraMode, orientation, !isInitial);
     if (isInitial) {
-      cameraRig.requestReset();
+      cameraRig.applyRestPoseNow(camera as THREE.PerspectiveCamera, controlsRef.current);
     }
-  }, [cameraMode, orientation, cameraRig, camera, controlsRef]);
+  }, [cameraMode, orientation, cameraRig, camera, controlsRef, size.width, size.height]);
+
+  useEffect(() => {
+    cameraRig.setAspect(size.width / Math.max(1, size.height));
+  }, [size.width, size.height, cameraRig]);
 
   const lastResetNonceRef = useRef(cameraResetNonce);
   useEffect(() => {
@@ -1068,6 +1092,16 @@ function ChessSceneInner({
   // Piece mesh registry & smooth ref-driven non-capture sliding
   const pieceMeshesRef = useRef<Map<Square, THREE.Mesh>>(new Map());
   const hiddenSquaresRef = useRef<HiddenCutsceneSquares | null>(null);
+  const occlusionScratchRef = useRef({
+    lookTarget: new THREE.Vector3(),
+    attackerPos: new THREE.Vector3(),
+    victimPos: new THREE.Vector3(),
+    pieceCenter: new THREE.Vector3(),
+    seg: new THREE.Vector3(),
+    toPiece: new THREE.Vector3(),
+  });
+  const cutsceneWasActiveRef = useRef(false);
+  const bystanderScaleRef = useRef<Map<Square, number>>(new Map());
   const slideTracksRef = useRef<SlideTrack[]>([]);
   const lastAnimatedMoveKeyRef = useRef<string | null>(null);
 
@@ -1422,16 +1456,87 @@ function ChessSceneInner({
   useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
 
-    // 1. Visibility masking during active cutscenes (zero React re-renders)
+    // 1. Visibility masking & bystander occlusion clearing during active cutscenes (zero React re-renders)
     const hidden = hiddenSquaresRef.current;
-    pieceMeshesRef.current.forEach((mesh, sq) => {
-      const shouldHide =
-        hidden !== null &&
-        (sq === hidden.from || sq === hidden.to || sq === hidden.extra);
-      if (mesh.visible === shouldHide) {
-        mesh.visible = !shouldHide;
-      }
-    });
+    if (hidden !== null) {
+      const scratch = occlusionScratchRef.current;
+      squareToWorld(hidden.from, scratch.attackerPos);
+      squareToWorld(hidden.to, scratch.victimPos);
+      cameraRig.getLiveLookAt(scratch.lookTarget);
+      const firstFrame = !cutsceneWasActiveRef.current;
+      const dampIn = 1 - Math.exp(-26 * dt);
+      const dampOut = 1 - Math.exp(-12 * dt);
+      const scaleMap = bystanderScaleRef.current;
+
+      pieceMeshesRef.current.forEach((mesh, sq) => {
+        if (sq === hidden.from || sq === hidden.to || sq === hidden.extra) {
+          if (mesh.visible) mesh.visible = false;
+          if (mesh.scale.x !== 1 || mesh.scale.y !== 1 || mesh.scale.z !== 1) {
+            mesh.scale.set(1, 1, 1);
+          }
+          return;
+        }
+
+        scratch.pieceCenter.set(mesh.position.x, 0.55, mesh.position.z);
+        const occludes =
+          scratch.pieceCenter.distanceToSquared(camera.position) < 3.4 * 3.4 ||
+          isPointNearSegment(
+            scratch.pieceCenter,
+            camera.position,
+            scratch.lookTarget,
+            1.55 * 1.55,
+            0.96,
+            scratch.seg,
+            scratch.toPiece
+          ) ||
+          isPointNearSegment(
+            scratch.pieceCenter,
+            camera.position,
+            scratch.attackerPos,
+            1.25 * 1.25,
+            0.94,
+            scratch.seg,
+            scratch.toPiece
+          ) ||
+          isPointNearSegment(
+            scratch.pieceCenter,
+            camera.position,
+            scratch.victimPos,
+            1.25 * 1.25,
+            0.94,
+            scratch.seg,
+            scratch.toPiece
+          );
+
+        const targetScale = occludes ? 0 : 1;
+        const prevScale = scaleMap.get(sq) ?? 1;
+        const curScale = firstFrame
+          ? targetScale
+          : prevScale + (targetScale - prevScale) * (occludes ? dampIn : dampOut);
+        scaleMap.set(sq, curScale);
+
+        if (curScale <= 0.04) {
+          if (mesh.visible) mesh.visible = false;
+          mesh.scale.setScalar(0.04);
+        } else {
+          if (!mesh.visible) mesh.visible = true;
+          mesh.scale.setScalar(curScale);
+        }
+      });
+
+      cutsceneWasActiveRef.current = true;
+    } else if (cutsceneWasActiveRef.current || bystanderScaleRef.current.size > 0) {
+      pieceMeshesRef.current.forEach((mesh) => {
+        if (!mesh.visible) mesh.visible = true;
+        mesh.scale.set(1, 1, 1);
+      });
+      bystanderScaleRef.current.clear();
+      cutsceneWasActiveRef.current = false;
+    } else {
+      pieceMeshesRef.current.forEach((mesh) => {
+        if (!mesh.visible) mesh.visible = true;
+      });
+    }
 
     // 2. Smooth non-capture move slides
     const tracks = slideTracksRef.current;

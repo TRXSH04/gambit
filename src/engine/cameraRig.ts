@@ -18,6 +18,12 @@ const ORIGIN = new THREE.Vector3(0, 0, 0);
 
 const FOV_3D = 42;
 const FOV_2D = 38;
+export const REFERENCE_ASPECT = 1.36;
+
+export function computeNarrowAspectFactor(aspect: number): number {
+  if (!Number.isFinite(aspect) || aspect >= REFERENCE_ASPECT) return 1;
+  return Math.min(1.65, REFERENCE_ASPECT / Math.max(0.55, aspect));
+}
 
 /**
  * Ref-driven camera choreographer supporting:
@@ -32,6 +38,8 @@ export class CameraRigController {
 
   private mode: CameraMode = "3d";
   private orientation: PieceColor = "w";
+  private aspect = REFERENCE_ASPECT;
+  private snapNextPose = false;
 
   // Cutscene override state
   private overrideActive = false;
@@ -63,6 +71,7 @@ export class CameraRigController {
   // Scratch vectors & quaternions (zero per-frame allocations)
   private readonly _shakeOffset = new THREE.Vector3();
   private readonly _finalPos = new THREE.Vector3();
+  private readonly _dir = new THREE.Vector3();
   private readonly _forward = new THREE.Vector3();
   private readonly _right = new THREE.Vector3();
   private readonly _up = new THREE.Vector3();
@@ -79,6 +88,12 @@ export class CameraRigController {
           this.cutsceneTargetFov = THREE.MathUtils.clamp(fov, 22, 74);
         }
         this.hasPoseTarget = true;
+        if (this.snapNextPose) {
+          this.livePos.copy(this.cutsceneTargetPos);
+          this.liveLookAt.copy(this.cutsceneTargetLookAt);
+          this.liveFov = this.cutsceneTargetFov;
+          this.snapNextPose = false;
+        }
       },
       addShake: (intensity: number) => {
         if (!Number.isFinite(intensity) || intensity <= 0) return;
@@ -120,6 +135,21 @@ export class CameraRigController {
     return this.timeScale;
   }
 
+  public getLiveLookAt(out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(this.liveLookAt);
+  }
+
+  public setAspect(aspect: number): void {
+    if (!Number.isFinite(aspect) || aspect <= 0.1) return;
+    const prevAspect = this.aspect;
+    this.aspect = aspect;
+    this.computeDefaultPose(this.restPos, this.restLookAt);
+    this.restFov = this.computeRestFov();
+    if (!this.overrideActive && Math.abs(prevAspect - aspect) > 0.01) {
+      this.transitionActive = true;
+    }
+  }
+
   public configureView(
     mode: CameraMode,
     orientation: PieceColor,
@@ -128,10 +158,32 @@ export class CameraRigController {
     this.mode = mode;
     this.orientation = orientation;
     this.computeDefaultPose(this.restPos, this.restLookAt);
-    this.restFov = mode === "2d" ? FOV_2D : FOV_3D;
+    this.restFov = this.computeRestFov();
     if (triggerTransition && !this.overrideActive) {
       this.transitionActive = true;
     }
+  }
+
+  public applyRestPoseNow(
+    camera: THREE.PerspectiveCamera,
+    controls: OrbitControlsLike | null
+  ): void {
+    this.computeDefaultPose(this.restPos, this.restLookAt);
+    this.restFov = this.computeRestFov();
+    this.livePos.copy(this.restPos);
+    this.liveLookAt.copy(this.restLookAt);
+    this.liveFov = this.restFov;
+    this.liveRoll = 0;
+    camera.position.copy(this.restPos);
+    camera.fov = this.restFov;
+    camera.updateProjectionMatrix();
+    if (controls) {
+      controls.target.copy(this.restLookAt);
+      controls.update();
+    } else {
+      camera.lookAt(this.restLookAt);
+    }
+    this.transitionActive = false;
   }
 
   public syncCurrentPose(
@@ -149,7 +201,7 @@ export class CameraRigController {
 
   public requestReset(): void {
     this.computeDefaultPose(this.restPos, this.restLookAt);
-    this.restFov = this.mode === "2d" ? FOV_2D : FOV_3D;
+    this.restFov = this.computeRestFov();
     if (!this.overrideActive) {
       this.transitionActive = true;
     }
@@ -167,6 +219,7 @@ export class CameraRigController {
   ): void {
     this.overrideActive = true;
     this.hasPoseTarget = false;
+    this.snapNextPose = this.mode === "2d";
     this.transitionActive = false;
     this.shakeIntensity = 0;
     this.fovPunch = 0;
@@ -193,6 +246,7 @@ export class CameraRigController {
   public endCutscene(controls: OrbitControlsLike | null): void {
     this.overrideActive = false;
     this.hasPoseTarget = false;
+    this.snapNextPose = false;
     this.shakeIntensity = 0;
     this.cutsceneTargetRoll = 0;
     this.fovPunch = 0;
@@ -201,7 +255,7 @@ export class CameraRigController {
 
     // Smoothly glide right back to the user's chosen 2D or 3D view (and unwind any Dutch tilt to 0)
     this.computeDefaultPose(this.restPos, this.restLookAt);
-    this.restFov = this.mode === "2d" ? FOV_2D : FOV_3D;
+    this.restFov = this.computeRestFov();
     this.transitionActive = true;
 
     if (controls) {
@@ -301,7 +355,22 @@ export class CameraRigController {
         );
       }
 
-      this._finalPos.copy(this.livePos).add(this._shakeOffset);
+      const ratio = computeNarrowAspectFactor(camera.aspect || this.aspect);
+      this._finalPos.copy(this.livePos);
+      let compensatedFov = this.liveFov;
+      if (ratio > 1) {
+        const dollyScale = 1 + (ratio - 1) * 0.58;
+        this._dir.subVectors(this.livePos, this.liveLookAt);
+        this._finalPos.copy(this.liveLookAt).addScaledVector(this._dir, dollyScale);
+        this._finalPos.y = Math.max(0.48, this._finalPos.y + (ratio - 1) * 0.42);
+        const fovTanScale = ratio / dollyScale;
+        const halfRad = THREE.MathUtils.degToRad(this.liveFov * 0.5);
+        compensatedFov = THREE.MathUtils.radToDeg(
+          2 * Math.atan(Math.tan(halfRad) * fovTanScale)
+        );
+      }
+
+      this._finalPos.add(this._shakeOffset);
       camera.position.copy(this._finalPos);
       camera.lookAt(this.liveLookAt);
 
@@ -311,7 +380,11 @@ export class CameraRigController {
         camera.quaternion.multiply(this._rollQuat);
       }
 
-      const effectiveFov = THREE.MathUtils.clamp(this.liveFov + this.fovPunch, 20, 82);
+      const effectiveFov = THREE.MathUtils.clamp(
+        compensatedFov + this.fovPunch,
+        20,
+        86
+      );
       if (Math.abs(camera.fov - effectiveFov) > 0.02) {
         camera.fov = effectiveFov;
         camera.updateProjectionMatrix();
@@ -378,12 +451,28 @@ export class CameraRigController {
     }
   }
 
+  private computeRestFov(): number {
+    if (this.mode === "2d") return FOV_2D;
+    const ratio = computeNarrowAspectFactor(this.aspect);
+    return ratio > 1 ? Math.min(54, FOV_3D + (ratio - 1) * 10) : FOV_3D;
+  }
+
   private computeDefaultPose(posOut: THREE.Vector3, lookOut: THREE.Vector3): void {
     lookOut.copy(ORIGIN);
     if (this.mode === "2d") {
       posOut.copy(this.orientation === "w" ? POSE_2D_WHITE : POSE_2D_BLACK);
     } else {
       posOut.copy(this.orientation === "w" ? POSE_3D_WHITE : POSE_3D_BLACK);
+      const ratio = computeNarrowAspectFactor(this.aspect);
+      if (ratio > 1) {
+        const dolly = 1 + (ratio - 1) * 0.46;
+        posOut.multiplyScalar(dolly);
+        lookOut.set(
+          0,
+          0,
+          (this.orientation === "w" ? 1 : -1) * (ratio - 1) * 1.05
+        );
+      }
     }
   }
 }

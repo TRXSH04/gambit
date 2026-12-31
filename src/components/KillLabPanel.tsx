@@ -76,7 +76,7 @@ export const KillLabPanel = React.memo(function KillLabPanel({
   };
 
   return (
-    <div className="surface-card rounded-3xl p-4 sm:p-5 flex flex-col gap-4">
+    <div className="surface-card rounded-3xl p-3.5 sm:p-5 flex flex-col gap-3 sm:gap-4">
       <div className="flex items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold tracking-tight">Sequence Lab</h2>
@@ -85,6 +85,52 @@ export const KillLabPanel = React.memo(function KillLabPanel({
         <span className="text-[11px] font-mono-num text-sub px-2.5 py-0.5 rounded-full surface-nested">
           {ALL_KILL_IDS.length} total
         </span>
+      </div>
+
+      {/* Selected metadata + Trigger Controls (always visible above the fold on mobile) */}
+      <div className="surface-nested rounded-2xl p-3 space-y-2.5">
+        <div className="space-y-0.5">
+          <div className="flex items-center justify-between text-xs font-mono-num">
+            <span className="font-semibold">{activeMeta.name}</span>
+            <span className="text-sub">{activeMeta.durationSec.toFixed(1)}s</span>
+          </div>
+          <p className="text-[11px] text-sub leading-relaxed">
+            {activeMeta.description}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onTrigger(attacker, victim, selectedKill)}
+            className="pill-btn flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold bg-main hover:opacity-90"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>Trigger</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleRandom}
+            className="pill-btn p-2.5 surface-nested text-sub hover:text-main"
+            title="Trigger random sequence"
+            aria-label="Trigger random sequence"
+          >
+            <Shuffle className="w-4 h-4" />
+          </button>
+
+          {isPlaying && (
+            <button
+              type="button"
+              onClick={onSkip}
+              className="pill-btn p-2.5 surface-nested text-sub hover:text-[color:var(--text-color)]"
+              title="Skip current sequence"
+              aria-label="Skip current sequence"
+            >
+              <FastForward className="w-4 h-4" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Attacker & Victim Pickers */}
@@ -153,7 +199,7 @@ export const KillLabPanel = React.memo(function KillLabPanel({
       </div>
 
       {/* Grouped 24-Animation Selector */}
-      <div className="surface-nested rounded-2xl p-2.5 max-h-64 overflow-y-auto space-y-3">
+      <div className="surface-nested rounded-2xl p-2.5 max-h-52 lg:max-h-64 overflow-y-auto space-y-3">
         {GROUPS.map((group) => (
           <div key={group.id} className="space-y-1">
             <div className="px-1.5 text-[10px] font-mono-num uppercase tracking-wider text-sub">
@@ -184,54 +230,6 @@ export const KillLabPanel = React.memo(function KillLabPanel({
             </div>
           </div>
         ))}
-      </div>
-
-      {/* Selected metadata */}
-      <div className="surface-nested rounded-2xl px-3.5 py-2.5 space-y-0.5">
-        <div className="flex items-center justify-between text-xs font-mono-num">
-          <span className="font-semibold">{activeMeta.name}</span>
-          <span className="text-sub">{activeMeta.durationSec.toFixed(1)}s</span>
-        </div>
-        <p className="text-[11px] text-sub leading-relaxed">
-          {activeMeta.description}
-        </p>
-      </div>
-
-      {/* Trigger Controls (sticky above bottom nav on mobile) */}
-      <div
-        className="sticky bottom-[calc(54px+env(safe-area-inset-bottom))] lg:static z-20 -mx-1 px-1 py-2 lg:p-0 rounded-2xl flex items-center gap-2"
-        style={{ backgroundColor: "var(--sub-alt-color)" }}
-      >
-        <button
-          type="button"
-          onClick={() => onTrigger(attacker, victim, selectedKill)}
-          className="pill-btn flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold bg-main hover:opacity-90"
-        >
-          <Play className="w-3.5 h-3.5" />
-          <span>Trigger</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={handleRandom}
-          className="pill-btn p-2.5 surface-nested text-sub hover:text-main"
-          title="Trigger random sequence"
-          aria-label="Trigger random sequence"
-        >
-          <Shuffle className="w-4 h-4" />
-        </button>
-
-        {isPlaying && (
-          <button
-            type="button"
-            onClick={onSkip}
-            className="pill-btn p-2.5 surface-nested text-sub hover:text-[color:var(--text-color)]"
-            title="Skip current sequence"
-            aria-label="Skip current sequence"
-          >
-            <FastForward className="w-4 h-4" />
-          </button>
-        )}
       </div>
     </div>
   );

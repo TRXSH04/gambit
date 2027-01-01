@@ -36,6 +36,7 @@ export interface CutsceneMoodTarget {
 export interface CutsceneDirectorProps {
   activeCutscene: CutsceneRequest | null;
   skipCutsceneNonce: number;
+  userSlowMo?: boolean;
   vfxManager: VfxPoolManager;
   cameraRig: CameraRigController;
   controlsRef: MutableRefObject<OrbitControlsLike | null>;
@@ -46,6 +47,7 @@ export interface CutsceneDirectorProps {
   onCutsceneComplete: (cutsceneId: string) => void;
   onHudCue: (cue: HudCueEvent) => void;
   onPlaySfx: (cue: string, gain?: number) => void;
+  onMoodChange?: (mood: CutsceneMood) => void;
 }
 
 interface ActiveSession {
@@ -56,6 +58,8 @@ interface ActiveSession {
   elapsed: number;
   wallElapsed: number;
   maxWallSec: number;
+  modifierBonusFired: boolean;
+  modifierImpactStyle: "gold" | "crimson" | null;
 }
 
 /**
@@ -109,6 +113,7 @@ function disposeObjectTree(root: THREE.Object3D): void {
 export function CutsceneDirector({
   activeCutscene,
   skipCutsceneNonce,
+  userSlowMo = false,
   vfxManager,
   cameraRig,
   controlsRef,
@@ -119,6 +124,7 @@ export function CutsceneDirector({
   onCutsceneComplete,
   onHudCue,
   onPlaySfx,
+  onMoodChange,
 }: CutsceneDirectorProps) {
   const { camera, invalidate } = useThree();
   const sceneGroupRef = useRef<THREE.Group>(null);
@@ -126,14 +132,21 @@ export function CutsceneDirector({
   const pendingCutsceneIdRef = useRef<string | null>(null);
   const completedIdRef = useRef<string | null>(null);
   const lastSkipNonceRef = useRef<number>(skipCutsceneNonce);
+  const lastReportedMoodRef = useRef<CutsceneMood>("neutral");
 
   // Latest callback refs so useFrame never triggers stale closures or extra effect runs
   const onCompleteRef = useRef(onCutsceneComplete);
   const onHudCueRef = useRef(onHudCue);
   const onPlaySfxRef = useRef(onPlaySfx);
+  const onMoodChangeRef = useRef(onMoodChange);
   onCompleteRef.current = onCutsceneComplete;
   onHudCueRef.current = onHudCue;
   onPlaySfxRef.current = onPlaySfx;
+  onMoodChangeRef.current = onMoodChange;
+
+  useEffect(() => {
+    cameraRig.setUserTimeScale(userSlowMo ? 0.3 : 1.0);
+  }, [userSlowMo, cameraRig]);
 
   const teardownSession = (notifyComplete: boolean) => {
     const session = sessionRef.current;
@@ -155,6 +168,10 @@ export function CutsceneDirector({
     hiddenSquaresRef.current = null;
     moodTargetRef.current.mood = "neutral";
     moodTargetRef.current.intensity = 0;
+    if (lastReportedMoodRef.current !== "neutral") {
+      lastReportedMoodRef.current = "neutral";
+      onMoodChangeRef.current?.("neutral");
+    }
 
     if (cameraRig.isCutsceneActive) {
       cameraRig.endCutscene(controlsRef.current);
@@ -297,9 +314,17 @@ export function CutsceneDirector({
           if (mood === "neutral" || safeIntensity <= 0) {
             moodTargetRef.current.mood = "neutral";
             moodTargetRef.current.intensity = 0;
+            if (lastReportedMoodRef.current !== "neutral") {
+              lastReportedMoodRef.current = "neutral";
+              onMoodChangeRef.current?.("neutral");
+            }
           } else {
             moodTargetRef.current.mood = mood;
             moodTargetRef.current.intensity = safeIntensity;
+            if (lastReportedMoodRef.current !== mood) {
+              lastReportedMoodRef.current = mood;
+              onMoodChangeRef.current?.(mood);
+            }
           }
         },
         duration,
@@ -312,6 +337,7 @@ export function CutsceneDirector({
       onHudCueRef.current({
         type: "feed_banner",
         text: cutscene.feedText,
+        subtext: cutscene.modifierLabel,
         durationMs: Math.round(duration * 1000),
       });
 
@@ -321,6 +347,13 @@ export function CutsceneDirector({
         console.error(`[CutsceneDirector] setup error for ${cutscene.killId}:`, err);
       }
 
+      const modifierImpactStyle: "gold" | "crimson" | null = cutscene.modifier
+        ? cutscene.modifier === "giant_slayer" ||
+          cutscene.modifier === "royal_execution"
+          ? "gold"
+          : "crimson"
+        : null;
+
       sessionRef.current = {
         id: cutscene.id,
         anim,
@@ -329,6 +362,8 @@ export function CutsceneDirector({
         elapsed: 0,
         wallElapsed: 0,
         maxWallSec: Math.max(duration + 2.4, duration * 1.65),
+        modifierBonusFired: false,
+        modifierImpactStyle,
       };
     };
 
@@ -384,14 +419,27 @@ export function CutsceneDirector({
       const { scaledDt, hitStopped } = cameraRig.stepTiming(dt);
       vfxManager.update(scaledDt);
 
-      session.wallElapsed += dt;
+      session.wallElapsed += dt * cameraRig.currentUserTimeScale;
       if (!hitStopped) {
         // Respect slow-mo timeScale while guaranteeing forward progress
-        const minStep = dt * 0.16;
+        const minStep = dt * 0.16 * cameraRig.currentUserTimeScale;
         session.elapsed += Math.max(scaledDt, minStep);
       }
 
       const t = Math.min(1, session.elapsed / session.duration);
+      if (
+        session.modifierImpactStyle &&
+        !session.modifierBonusFired &&
+        t >= 0.44
+      ) {
+        session.modifierBonusFired = true;
+        cameraRig.api.hitStop(0.04);
+        onHudCueRef.current({
+          type: "impact_frame",
+          style: session.modifierImpactStyle,
+          durationMs: 110,
+        });
+      }
       try {
         session.anim.update(session.ctx, t, scaledDt, session.elapsed);
       } catch (err) {

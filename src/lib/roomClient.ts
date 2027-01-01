@@ -2,7 +2,12 @@
 
 import type { PieceColor, PieceType, Square, TimeControlId } from "@/types/chess";
 import type { KillId } from "@/types/kill";
-import type { PlayerRole, RoomActionType, RoomState } from "@/types/room";
+import type {
+  PlayerRole,
+  RoomActionType,
+  RoomReactionId,
+  RoomState,
+} from "@/types/room";
 
 const CLIENT_ID_KEY = "gambit:client_id";
 const PLAYER_NAME_KEY = "gambit:player_name";
@@ -143,7 +148,12 @@ export async function submitRoomMove(
 export async function submitRoomAction(
   code: string,
   action: RoomActionType,
-  extra?: { playerName?: string; cutsceneId?: string; clientId?: string }
+  extra?: {
+    playerName?: string;
+    cutsceneId?: string;
+    reaction?: RoomReactionId;
+    clientId?: string;
+  }
 ): Promise<{ room: RoomState }> {
   const res = await fetch(`/api/rooms/${normalizeCodeClient(code)}/action`, {
     method: "POST",
@@ -153,6 +163,7 @@ export async function submitRoomAction(
       clientId: extra?.clientId ?? getOrCreateClientId(),
       playerName: extra?.playerName,
       cutsceneId: extra?.cutsceneId,
+      reaction: extra?.reaction,
     }),
   });
   if (!res.ok) throw await parseError(res);

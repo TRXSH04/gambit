@@ -21,6 +21,7 @@ const STORAGE_LOADOUT_KEY = "gambit.loadout";
 const STORAGE_QUALITY_KEY = "gambit.quality";
 const STORAGE_CAMERA_KEY = "gambit.cameraMode";
 const STORAGE_AUTOFLIP_KEY = "gambit.autoFlipLocal";
+const STORAGE_ZEN_MODE_KEY = "gambit.zenMode";
 
 function hasStorage(): boolean {
   return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
@@ -112,6 +113,24 @@ export function saveAutoFlipLocal(enabled: boolean): void {
   if (!hasStorage()) return;
   try {
     window.localStorage.setItem(STORAGE_AUTOFLIP_KEY, String(enabled));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadZenMode(): boolean {
+  if (!hasStorage()) return false;
+  try {
+    return window.localStorage.getItem(STORAGE_ZEN_MODE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function saveZenMode(enabled: boolean): void {
+  if (!hasStorage()) return;
+  try {
+    window.localStorage.setItem(STORAGE_ZEN_MODE_KEY, String(enabled));
   } catch {
     // ignore
   }

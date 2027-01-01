@@ -14,6 +14,7 @@ import { PIECE_NAMES, type PieceType } from "@/types/chess";
 import {
   DEFAULT_KILL_LOADOUT,
   KILL_CATALOG,
+  KILL_LOADOUT_PRESETS,
   KILLS_BY_PIECE,
   type AudioIntensityMode,
   type KillId,
@@ -38,6 +39,8 @@ interface SettingsLoadoutModalProps {
   onFlipBoard: () => void;
   loadout: KillLoadout;
   onChangeLoadout: (next: KillLoadout) => void;
+  zenMode: boolean;
+  onToggleZenMode: () => void;
   onClose: () => void;
 }
 
@@ -71,6 +74,8 @@ export const SettingsLoadoutModal = React.memo(function SettingsLoadoutModal({
   onFlipBoard,
   loadout,
   onChangeLoadout,
+  zenMode,
+  onToggleZenMode,
   onClose,
 }: SettingsLoadoutModalProps) {
   useEffect(() => {
@@ -283,41 +288,102 @@ export const SettingsLoadoutModal = React.memo(function SettingsLoadoutModal({
                 <span>Set All Random</span>
               </button>
             </div>
-            <div className="surface-nested rounded-2xl p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {LOADOUT_PIECES.map((piece) => {
-                const options = KILLS_BY_PIECE[piece];
-                return (
-                  <label
-                    key={piece}
-                    className="flex flex-col gap-1 text-xs"
-                  >
-                    <span className="text-[11px] text-sub font-mono-num">
-                      {PIECE_NAMES[piece]}
-                    </span>
-                    <select
-                      value={loadout[piece]}
-                      onChange={(e) => {
-                        const val = e.target.value as KillId | "random";
-                        onChangeLoadout({ ...loadout, [piece]: val });
-                      }}
-                      className="rounded-xl px-2.5 py-1.5 text-xs font-mono-num border outline-none"
-                      style={{
-                        backgroundColor: "var(--bg-color)",
-                        color: "var(--text-color)",
-                        borderColor:
-                          "color-mix(in srgb, var(--sub-color) 22%, transparent)",
-                      }}
+            <div className="surface-nested rounded-2xl p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-medium">
+                    Zen Mode (Pure Chess)
+                  </div>
+                  <div className="text-[11px] text-sub">
+                    Quiet moves without 3D capture sequences
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onToggleZenMode}
+                  className="pill-btn px-3.5 py-1.5 text-xs font-mono-num shrink-0"
+                  style={{
+                    backgroundColor: zenMode
+                      ? "var(--main-color)"
+                      : "color-mix(in srgb, var(--sub-color) 16%, transparent)",
+                    color: zenMode ? "var(--bg-color)" : "var(--sub-color)",
+                  }}
+                >
+                  {zenMode ? "On" : "Off"}
+                </button>
+              </div>
+
+              <div className="pt-2 border-t space-y-2">
+                <div className="text-[11px] font-mono-num text-sub">
+                  Preset Packs
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {KILL_LOADOUT_PRESETS.map((preset) => {
+                    const isActive =
+                      !zenMode &&
+                      LOADOUT_PIECES.every(
+                        (p) => loadout[p] === preset.loadout[p]
+                      );
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onChangeLoadout({ ...preset.loadout })}
+                        className="pill-btn px-2.5 py-1 text-[11px] font-mono-num"
+                        style={{
+                          backgroundColor: isActive
+                            ? "var(--main-color)"
+                            : "color-mix(in srgb, var(--sub-color) 16%, transparent)",
+                          color: isActive ? "var(--bg-color)" : "var(--sub-color)",
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div
+                className={`pt-2 border-t grid grid-cols-1 sm:grid-cols-2 gap-2.5 transition-opacity ${
+                  zenMode ? "opacity-50" : "opacity-100"
+                }`}
+              >
+                {LOADOUT_PIECES.map((piece) => {
+                  const options = KILLS_BY_PIECE[piece];
+                  return (
+                    <label
+                      key={piece}
+                      className="flex flex-col gap-1 text-xs"
                     >
-                      <option value="random">Random</option>
-                      {options.map((killId) => (
-                        <option key={killId} value={killId}>
-                          {KILL_CATALOG[killId].name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                );
-              })}
+                      <span className="text-[11px] text-sub font-mono-num">
+                        {PIECE_NAMES[piece]}
+                      </span>
+                      <select
+                        value={loadout[piece]}
+                        onChange={(e) => {
+                          const val = e.target.value as KillId | "random";
+                          onChangeLoadout({ ...loadout, [piece]: val });
+                        }}
+                        className="rounded-xl px-2.5 py-1.5 text-xs font-mono-num border outline-none"
+                        style={{
+                          backgroundColor: "var(--bg-color)",
+                          color: "var(--text-color)",
+                          borderColor:
+                            "color-mix(in srgb, var(--sub-color) 22%, transparent)",
+                        }}
+                      >
+                        <option value="random">Random</option>
+                        {options.map((killId) => (
+                          <option key={killId} value={killId}>
+                            {KILL_CATALOG[killId].name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  );
+                })}
+              </div>
             </div>
           </section>
         </div>

@@ -285,6 +285,69 @@ export const DEFAULT_KILL_LOADOUT: KillLoadout = {
   k: "random",
 };
 
+export type KillLoadoutPresetId =
+  | "all_random"
+  | "heavy_artillery"
+  | "anime_void"
+  | "slapstick";
+
+export interface KillLoadoutPreset {
+  id: KillLoadoutPresetId;
+  label: string;
+  loadout: KillLoadout;
+}
+
+export const KILL_LOADOUT_PRESETS: ReadonlyArray<KillLoadoutPreset> = [
+  {
+    id: "all_random",
+    label: "All Random",
+    loadout: { ...DEFAULT_KILL_LOADOUT },
+  },
+  {
+    id: "heavy_artillery",
+    label: "Heavy Artillery",
+    loadout: {
+      p: "pawn_grenade",
+      r: "rook_tank",
+      n: "knight_shotgun",
+      b: "bishop_360_noscope",
+      q: "queen_airstrike",
+      k: "king_golden_nuke",
+    },
+  },
+  {
+    id: "anime_void",
+    label: "Anime & Void",
+    loadout: {
+      p: "pawn_dropkick",
+      r: "rook_missile",
+      n: "knight_uppercut",
+      b: "bishop_720_quickscope",
+      q: "queen_anime_slash",
+      k: "king_banhammer",
+    },
+  },
+  {
+    id: "slapstick",
+    label: "Slapstick",
+    loadout: {
+      p: "pawn_bonk",
+      r: "rook_anvil",
+      n: "knight_suplex",
+      b: "bishop_360_noscope",
+      q: "queen_blackhole",
+      k: "king_banhammer",
+    },
+  },
+];
+
+export type KillModifier =
+  | "giant_slayer"
+  | "royal_execution"
+  | "killing_spree"
+  | "rampage"
+  | "checkmate_finale";
+
 export interface CutsceneRequest {
   id: string;
   killId: KillId;
@@ -297,6 +360,9 @@ export interface CutsceneRequest {
   promotedTo?: PieceType;
   specialType?: SpecialKillType;
   feedText: string;
+  modifier?: KillModifier;
+  modifierLabel?: string;
+  modifierColor?: string;
 }
 
 export function isKillId(value: unknown): value is KillId {

@@ -12,6 +12,27 @@ import type { CutsceneRequest, KillId } from "./kill";
 
 export type PlayerRole = "w" | "b" | "spectator";
 
+export type RoomReactionId = "skull" | "fire" | "eyes" | "gg" | "what";
+
+export const ROOM_REACTIONS: ReadonlyArray<{
+  id: RoomReactionId;
+  display: string;
+  label: string;
+}> = [
+  { id: "skull", display: "💀", label: "Skull" },
+  { id: "fire", display: "🔥", label: "Fire" },
+  { id: "eyes", display: "👀", label: "Eyes" },
+  { id: "gg", display: "GG", label: "Good game" },
+  { id: "what", display: "?!", label: "Wait what" },
+];
+
+export interface RoomReaction {
+  id: string;
+  by: PieceColor;
+  reaction: RoomReactionId;
+  at: number;
+}
+
 export interface RoomPlayer {
   clientId: string;
   slot: "slotA" | "slotB";
@@ -52,6 +73,7 @@ export interface RoomState {
   captured: CapturedState;
   lastMove: { from: Square; to: Square } | null;
   activeCutscene: CutsceneRequest | null;
+  lastReaction?: RoomReaction | null;
   players: {
     w: RoomPlayer | null;
     b: RoomPlayer | null;
@@ -90,11 +112,13 @@ export type RoomActionType =
   | "decline_draw"
   | "rematch"
   | "rename"
-  | "cutscene_done";
+  | "cutscene_done"
+  | "react";
 
 export interface RoomActionRequest {
   clientId: string;
   action: RoomActionType;
   playerName?: string;
   cutsceneId?: string;
+  reaction?: RoomReactionId;
 }

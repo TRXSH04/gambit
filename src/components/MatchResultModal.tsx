@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect } from "react";
-import { RotateCcw, Trophy, X } from "lucide-react";
+import { Film, RotateCcw, Share2, Trophy, X } from "lucide-react";
 import type { GameStatus, PieceColor, SessionScore } from "@/types/chess";
 import { formatReasonLabel } from "./uiHelpers";
 
@@ -17,6 +17,9 @@ interface MatchResultModalProps {
   isSpectator: boolean;
   rematchOfferedByMe: boolean;
   rematchOfferedByOpponent: boolean;
+  highlightCount?: number;
+  onWatchHighlights?: () => void;
+  onShareCard?: () => void;
   onRematch: () => void;
   onClose: () => void;
 }
@@ -33,6 +36,9 @@ export const MatchResultModal = React.memo(function MatchResultModal({
   isSpectator,
   rematchOfferedByMe,
   rematchOfferedByOpponent,
+  highlightCount = 0,
+  onWatchHighlights,
+  onShareCard,
   onRematch,
   onClose,
 }: MatchResultModalProps) {
@@ -125,6 +131,35 @@ export const MatchResultModal = React.memo(function MatchResultModal({
             </div>
           )}
         </div>
+
+        {((highlightCount > 0 && onWatchHighlights) || onShareCard) && (
+          <div className="flex items-center gap-2">
+            {highlightCount > 0 && onWatchHighlights && (
+              <button
+                type="button"
+                onClick={onWatchHighlights}
+                className="pill-btn flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium surface-nested text-[color:var(--text-color)] hover:border-[color:var(--main-color)]"
+              >
+                <Film className="w-3.5 h-3.5 text-main" />
+                <span>Watch Highlights ({highlightCount})</span>
+              </button>
+            )}
+            {onShareCard && (
+              <button
+                type="button"
+                onClick={onShareCard}
+                className={`pill-btn inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium surface-nested text-sub hover:text-[color:var(--text-color)] ${
+                  highlightCount > 0 && onWatchHighlights ? "" : "flex-1"
+                }`}
+                title="Share match snapshot"
+                aria-label="Share match snapshot"
+              >
+                <Share2 className="w-3.5 h-3.5 text-main" />
+                <span>Share</span>
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="flex items-center gap-2.5">
           {!isSpectator && (

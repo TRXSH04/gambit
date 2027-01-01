@@ -153,4 +153,27 @@ describe("CameraRigController aspect framing & 2D→3D snap", () => {
     expect(cam.position.y).toBeLessThan(9.6);
     expect(cam.position.y).toBeGreaterThan(2.0);
   });
+
+  it("applies userTimeScale in stepTiming and resets it on begin/end cutscene", () => {
+    const rig = new CameraRigController();
+    const cam = new THREE.PerspectiveCamera(42, 1.4, 0.1, 120);
+    const controls = createControls();
+
+    rig.beginCutscene(cam, controls);
+    expect(rig.currentUserTimeScale).toBe(1.0);
+
+    rig.setUserTimeScale(0.3);
+    expect(rig.currentUserTimeScale).toBeCloseTo(0.3, 4);
+
+    const step = rig.stepTiming(0.05);
+    expect(step.hitStopped).toBe(false);
+    expect(step.scaledDt).toBeCloseTo(0.015, 4);
+
+    rig.endCutscene(controls);
+    expect(rig.currentUserTimeScale).toBe(1.0);
+
+    rig.setUserTimeScale(0.3);
+    rig.beginCutscene(cam, controls);
+    expect(rig.currentUserTimeScale).toBe(1.0);
+  });
 });

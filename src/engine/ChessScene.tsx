@@ -69,12 +69,15 @@ export interface ChessSceneProps {
   myColor?: PieceColor | null;
   activeCutscene: CutsceneRequest | null;
   skipCutsceneNonce: number;
+  userSlowMo?: boolean;
   paused?: boolean;
   onSquareClick: (square: Square) => void;
   onCancelPremove?: () => void;
   onCutsceneComplete: (cutsceneId: string) => void;
   onHudCue: (cue: HudCueEvent) => void;
   onPlaySfx: (cue: string, gain?: number) => void;
+  onMoodChange?: (mood: CutsceneMood) => void;
+  captureFnRef?: MutableRefObject<(() => string | null) | null>;
 }
 
 const ARROW_COLOR_DEFAULT = "#f59e0b";
@@ -487,12 +490,15 @@ function ChessSceneInner({
   canPremove = false,
   activeCutscene,
   skipCutsceneNonce,
+  userSlowMo = false,
   paused = false,
   onSquareClick,
   onCancelPremove,
   onCutsceneComplete,
   onHudCue,
   onPlaySfx,
+  onMoodChange,
+  captureFnRef,
   controlsRef,
   debugPillRef,
   containerRef,
@@ -570,6 +576,22 @@ function ChessSceneInner({
       vfxManager.dispose();
     };
   }, [vfxManager]);
+
+  // Expose synchronous WebGL frame capture without preserveDrawingBuffer overhead
+  useEffect(() => {
+    if (!captureFnRef) return;
+    captureFnRef.current = () => {
+      try {
+        gl.render(scene, camera);
+        return gl.domElement.toDataURL("image/png");
+      } catch {
+        return null;
+      }
+    };
+    return () => {
+      if (captureFnRef) captureFnRef.current = null;
+    };
+  }, [gl, scene, camera, captureFnRef]);
 
   // Expose read-only WebGL performance/memory debug inspector + optional ?debug=1 telemetry pill
   useEffect(() => {
@@ -2219,6 +2241,7 @@ function ChessSceneInner({
       <CutsceneDirector
         activeCutscene={activeCutscene}
         skipCutsceneNonce={skipCutsceneNonce}
+        userSlowMo={userSlowMo}
         vfxManager={vfxManager}
         cameraRig={cameraRig}
         controlsRef={controlsRef}
@@ -2229,6 +2252,7 @@ function ChessSceneInner({
         onCutsceneComplete={onCutsceneComplete}
         onHudCue={onHudCue}
         onPlaySfx={onPlaySfx}
+        onMoodChange={onMoodChange}
       />
     </>
   );

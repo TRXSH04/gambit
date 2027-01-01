@@ -92,6 +92,8 @@ interface CommandPaletteProps {
   onQuickStartBot: (difficulty: BotDifficulty) => void;
   onOpenSettings: () => void;
   onResetLoadoutRandom: () => void;
+  zenMode: boolean;
+  onToggleZenMode: () => void;
   hasOnlineRoom: boolean;
   isMatchActive: boolean;
   isMatchEnded: boolean;
@@ -141,6 +143,8 @@ export const CommandPalette = React.memo(function CommandPalette({
   onQuickStartBot,
   onOpenSettings,
   onResetLoadoutRandom,
+  zenMode,
+  onToggleZenMode,
   hasOnlineRoom,
   isMatchActive,
   isMatchEnded,
@@ -461,6 +465,20 @@ export const CommandPalette = React.memo(function CommandPalette({
         },
       },
       {
+        id: "fin-zen",
+        group: "Preferences",
+        label: zenMode
+          ? "Disable Zen Mode (Enable Capture Sequences)"
+          : "Enable Zen Mode (Pure Quiet Chess)",
+        searchText: "zen mode pure chess quiet disable cutscenes sequences",
+        hint: zenMode ? "on" : "off",
+        icon: <Sparkles className="w-3.5 h-3.5" />,
+        action: () => {
+          onToggleZenMode();
+          onClose();
+        },
+      },
+      {
         id: "fin-random",
         group: "Preferences",
         label: "Set All Finishers to Random",
@@ -472,7 +490,7 @@ export const CommandPalette = React.memo(function CommandPalette({
         },
       },
     ],
-    [onClose, onOpenSettings, onResetLoadoutRandom]
+    [onClose, onOpenSettings, onResetLoadoutRandom, zenMode, onToggleZenMode]
   );
 
   const matchCommands: CommandItem[] = useMemo(() => {

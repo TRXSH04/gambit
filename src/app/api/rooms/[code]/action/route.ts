@@ -25,6 +25,7 @@ export async function POST(
       action: body.action,
       playerName: body.playerName,
       cutsceneId: body.cutsceneId,
+      reaction: body.reaction,
     });
 
     notifyRoomUpdated(room);

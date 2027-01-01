@@ -20,6 +20,7 @@ import {
   Play,
   RotateCcw,
   Share2,
+  Smile,
   Users,
   Volume2,
   VolumeX,
@@ -34,7 +35,13 @@ import type {
   PieceColor,
   SessionScore,
 } from "@/types/chess";
-import type { PlayerRole, RoomClockState } from "@/types/room";
+import {
+  ROOM_REACTIONS,
+  type PlayerRole,
+  type RoomClockState,
+  type RoomReaction,
+  type RoomReactionId,
+} from "@/types/room";
 import type { SyncTransportStatus } from "@/lib/roomClient";
 import { ChessPiece2D } from "./ChessPiece2D";
 import { LiveClock } from "./LiveClock";
@@ -58,6 +65,7 @@ interface MobilePlayerBarProps {
   clocks: RoomClockState | null;
   clocksPaused: boolean;
   botThinking?: boolean;
+  activeReaction?: RoomReaction | null;
   className?: string;
 }
 
@@ -67,6 +75,7 @@ export const MobilePlayerBar = React.memo(function MobilePlayerBar({
   clocks,
   clocksPaused,
   botThinking = false,
+  activeReaction = null,
   className = "",
 }: MobilePlayerBarProps) {
   const capturedByPlayer = useMemo(
@@ -112,6 +121,19 @@ export const MobilePlayerBar = React.memo(function MobilePlayerBar({
             </span>
             {botThinking && (
               <Loader2 className="w-3 h-3 text-main animate-spin shrink-0" />
+            )}
+            {activeReaction && activeReaction.by === player.color && (
+              <span
+                key={activeReaction.id}
+                className="anim-reaction-pop ml-auto shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-full text-[11px] font-mono-num font-bold border shadow-md leading-none"
+                style={{
+                  backgroundColor: "var(--sub-alt-color)",
+                  borderColor: "color-mix(in srgb, var(--main-color) 48%, transparent)",
+                }}
+              >
+                {ROOM_REACTIONS.find((r) => r.id === activeReaction.reaction)
+                  ?.display ?? activeReaction.reaction}
+              </span>
             )}
           </div>
 
@@ -163,6 +185,7 @@ interface MobileMatchActionBarProps {
   onOfferDraw?: () => void;
   onAcceptDraw?: () => void;
   onDeclineDraw?: () => void;
+  onSendReaction?: (reaction: RoomReactionId) => void;
   botDifficulty?: BotDifficulty;
   autoFlipLocal?: boolean;
   onToggleAutoFlipLocal?: () => void;
@@ -170,6 +193,7 @@ interface MobileMatchActionBarProps {
   onFlipBoard: () => void;
   onResign: () => void;
   onRematch: () => void;
+  className?: string;
 }
 
 export const MobileMatchActionBar = React.memo(function MobileMatchActionBar({
@@ -187,6 +211,7 @@ export const MobileMatchActionBar = React.memo(function MobileMatchActionBar({
   onOfferDraw,
   onAcceptDraw,
   onDeclineDraw,
+  onSendReaction,
   botDifficulty = "medium",
   autoFlipLocal = false,
   onToggleAutoFlipLocal,
@@ -194,8 +219,10 @@ export const MobileMatchActionBar = React.memo(function MobileMatchActionBar({
   onFlipBoard,
   onResign,
   onRematch,
+  className = "",
 }: MobileMatchActionBarProps) {
   const [confirmResign, setConfirmResign] = useState(false);
+  const [reactOpen, setReactOpen] = useState(false);
 
   useEffect(() => {
     setConfirmResign(false);
@@ -220,7 +247,27 @@ export const MobileMatchActionBar = React.memo(function MobileMatchActionBar({
     rematchOfferBy !== myColor;
 
   return (
-    <div className="space-y-1.5">
+    <div className={`space-y-1.5 ${className}`}>
+      {reactOpen && mode === "play" && !isSpectator && onSendReaction && (
+        <div className="flex items-center justify-between gap-1 p-1 rounded-full surface-nested">
+          {ROOM_REACTIONS.map((rxn) => (
+            <button
+              key={rxn.id}
+              type="button"
+              onClick={() => {
+                onSendReaction(rxn.id);
+                setReactOpen(false);
+              }}
+              className="pill-btn flex-1 py-1 text-xs font-mono-num font-semibold"
+              title={rxn.label}
+              aria-label={rxn.label}
+            >
+              {rxn.display}
+            </button>
+          ))}
+        </div>
+      )}
+
       {incomingDraw && (
         <div
           className="rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 border"
@@ -329,6 +376,24 @@ export const MobileMatchActionBar = React.memo(function MobileMatchActionBar({
           >
             <FlipVertical2 className="w-3.5 h-3.5" />
           </button>
+
+          {mode === "play" && !isSpectator && onSendReaction && (
+            <button
+              type="button"
+              onClick={() => setReactOpen((prev) => !prev)}
+              className="pill-btn h-9 w-9 inline-flex items-center justify-center surface-nested"
+              style={{
+                color: reactOpen ? "var(--main-color)" : "var(--sub-color)",
+                borderColor: reactOpen
+                  ? "color-mix(in srgb, var(--main-color) 45%, transparent)"
+                  : undefined,
+              }}
+              title="Send reaction"
+              aria-label="Send reaction"
+            >
+              <Smile className="w-3.5 h-3.5" />
+            </button>
+          )}
 
           {!isSpectator &&
             status.phase === "playing" &&
@@ -1076,15 +1141,17 @@ const MOBILE_NAV_ITEMS: Array<{
 interface MobileBottomNavProps {
   mode: GameMode;
   onSelectMode: (mode: GameMode) => void;
+  className?: string;
 }
 
 export const MobileBottomNav = React.memo(function MobileBottomNav({
   mode,
   onSelectMode,
+  className = "",
 }: MobileBottomNavProps) {
   return (
     <nav
-      className="fixed bottom-0 inset-x-0 z-30 lg:hidden border-t pb-[env(safe-area-inset-bottom)]"
+      className={`fixed bottom-0 inset-x-0 z-30 lg:hidden border-t pb-[env(safe-area-inset-bottom)] transition-opacity duration-200 ${className}`}
       style={{
         backgroundColor: "var(--sub-alt-color)",
         borderColor: "color-mix(in srgb, var(--sub-color) 18%, transparent)",

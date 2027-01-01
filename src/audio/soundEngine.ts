@@ -61,6 +61,7 @@ class ProceduralSoundEngine {
   private intensity: AudioIntensityMode = "unhinged";
   private listenersAttached = false;
   private hydrated = false;
+  private lastHapticAt = 0;
 
   constructor() {
     this.hydrateFromStorage();
@@ -129,6 +130,63 @@ class ProceduralSoundEngine {
         // ignore vibration errors
       }
     }
+  }
+
+  private triggerCueHaptic(cue: string): void {
+    if (this.muted || typeof performance === "undefined") return;
+    const now = performance.now();
+    if (now - this.lastHapticAt < 55) return;
+
+    let pattern: number[] | null = null;
+    switch (cue) {
+      case "explosion_big":
+      case "explosion_chain":
+      case "nuke_detonate":
+      case "laser_beam":
+      case "blackhole_collapse":
+      case "tank_fire":
+        pattern = [45, 22, 85];
+        break;
+      case "bonk_hollow":
+      case "anvil_clang":
+      case "banhammer_slam":
+      case "dropkick_impact":
+      case "bat_crack":
+      case "suplex_slam":
+      case "uppercut_flame":
+      case "shatter":
+      case "promotion_burst":
+        pattern = [34, 16, 52];
+        break;
+      case "hitmarker":
+      case "sniper_shot":
+      case "shotgun_blast":
+      case "slap_snipe":
+      case "crown_pop":
+        pattern = [22, 12, 38];
+        break;
+      case "pistol_shot":
+      case "minigun_brrrt":
+      case "smg_burst":
+        pattern = [15, 20, 15];
+        break;
+      case "katana_slash":
+      case "katana_sheathe":
+        pattern = [18, 26, 18, 26, 36];
+        break;
+      case "vine_boom":
+      case "time_stop_drop":
+      case "missile_lock":
+      case "nuke_siren":
+      case "mlg_airhorn":
+        pattern = [22, 28, 30];
+        break;
+      default:
+        return;
+    }
+
+    this.lastHapticAt = now;
+    this.vibrate(pattern);
   }
 
   private ensureContext(): AudioContext | null {
@@ -672,6 +730,7 @@ class ProceduralSoundEngine {
 
   public playSfx(cue: string, gain = 1): void {
     if (this.muted || this.volume <= 0.001) return;
+    this.triggerCueHaptic(cue);
     const ctx = this.ensureContext();
     if (!ctx) return;
     if (ctx.state === "suspended") {

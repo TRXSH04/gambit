@@ -167,6 +167,42 @@ describe("roomStore", () => {
         touchPresence: true,
       });
       expect(stateCheck.role).toBe("b");
+
+      // Reaction ping broadcasts cleanly, rejects invalid IDs, and rate-limits rapid spam
+      await expect(
+        applyRoomAction(created.room.code, {
+          clientId: "alice-1",
+          action: "react",
+          reaction: "invalid" as unknown as "skull",
+        })
+      ).rejects.toThrow(/Invalid reaction/i);
+
+      const reacted = await applyRoomAction(created.room.code, {
+        clientId: "alice-1",
+        action: "react",
+        reaction: "skull",
+      });
+      expect(reacted.lastReaction?.by).toBe("b");
+      expect(reacted.lastReaction?.reaction).toBe("skull");
+      const firstRxnId = reacted.lastReaction?.id;
+
+      // Second reaction within 1.5s from same player is silently ignored (rate-limited)
+      const spam = await applyRoomAction(created.room.code, {
+        clientId: "alice-1",
+        action: "react",
+        reaction: "fire",
+      });
+      expect(spam.lastReaction?.id).toBe(firstRxnId);
+      expect(spam.lastReaction?.reaction).toBe("skull");
+
+      // Different player can react immediately
+      const reply = await applyRoomAction(created.room.code, {
+        clientId: "bob-1",
+        action: "react",
+        reaction: "gg",
+      });
+      expect(reply.lastReaction?.by).toBe("w");
+      expect(reply.lastReaction?.reaction).toBe("gg");
     } finally {
       off();
     }

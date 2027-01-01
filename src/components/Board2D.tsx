@@ -303,6 +303,7 @@ interface ActiveDragState {
   rect: DOMRect;
   canDrag: boolean;
   isDragging: boolean;
+  isTouch: boolean;
   handledOnDown: boolean;
   sourceSlotEl: HTMLDivElement | null;
 }
@@ -591,6 +592,7 @@ export const Board2D: React.FC<Board2DProps> = ({
     const hoverEl = hoverRingRef.current;
     if (hoverEl) {
       hoverEl.style.opacity = "0";
+      hoverEl.style.boxShadow = `inset 0 0 0 4px ${palette.highlightSelected}, inset 0 0 0 5.5px rgba(255,255,255,0.45)`;
     }
     if (state?.sourceSlotEl) {
       state.sourceSlotEl.style.opacity = "1";
@@ -902,6 +904,7 @@ export const Board2D: React.FC<Board2DProps> = ({
         rect,
         canDrag: isControllablePiece,
         isDragging: false,
+        isTouch: e.pointerType === "touch",
         handledOnDown,
         sourceSlotEl: isControllablePiece ? pieceSlotMapRef.current.get(sq) ?? null : null,
       };
@@ -964,18 +967,26 @@ export const Board2D: React.FC<Board2DProps> = ({
 
       const { rect } = state;
       const squareSize = rect.width / 8;
+      const touchLiftPx = state.isTouch ? squareSize * 0.5 : 0;
+      const rawTargetY = e.clientY - touchLiftPx;
+      const targetY =
+        state.isTouch && rawTargetY < rect.top && e.clientY >= rect.top
+          ? rect.top + 1
+          : rawTargetY;
+
       const ghostEl = dragGhostRef.current;
       if (ghostEl) {
         const x = e.clientX - rect.left - squareSize * 0.5;
-        const y = e.clientY - rect.top - squareSize * 0.5;
-        ghostEl.style.transform = `translate3d(${x}px, ${y}px, 0) scale(1.16)`;
+        const y = e.clientY - touchLiftPx - rect.top - squareSize * 0.5;
+        const scale = state.isTouch ? 1.32 : 1.16;
+        ghostEl.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
       }
 
       const hoverEl = hoverRingRef.current;
       if (hoverEl) {
         const hoverSq = clientPointToSquare(
           e.clientX,
-          e.clientY,
+          targetY,
           rect,
           orientationRef.current
         );
@@ -986,13 +997,16 @@ export const Board2D: React.FC<Board2DProps> = ({
         ) {
           const vis = squareToVisual(hoverSq, orientationRef.current);
           hoverEl.style.transform = `translate3d(${vis.col * 100}%, ${vis.row * 100}%, 0)`;
+          if (state.isTouch) {
+            hoverEl.style.boxShadow = `inset 0 0 0 4px ${palette.highlightSelected}, 0 0 0 3px ${palette.highlightSelected}66, inset 0 0 0 6px rgba(255,255,255,0.65)`;
+          }
           hoverEl.style.opacity = "1";
         } else {
           hoverEl.style.opacity = "0";
         }
       }
     },
-    [updateArmedPreviewForPoint, updatePreviewForPoint]
+    [palette.highlightSelected, updateArmedPreviewForPoint, updatePreviewForPoint]
   );
 
   const handlePointerLeave = useCallback(() => {
@@ -1031,9 +1045,16 @@ export const Board2D: React.FC<Board2DProps> = ({
 
       if (state.isDragging) {
         cleanupDragVisuals(state);
+        const squareSize = state.rect.width / 8;
+        const touchLiftPx = state.isTouch ? squareSize * 0.5 : 0;
+        const rawTargetY = e.clientY - touchLiftPx;
+        const targetY =
+          state.isTouch && rawTargetY < state.rect.top && e.clientY >= state.rect.top
+            ? state.rect.top + 1
+            : rawTargetY;
         const dropSq = clientPointToSquare(
           e.clientX,
-          e.clientY,
+          targetY,
           state.rect,
           orientationRef.current
         );

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { FastForward } from "lucide-react";
+import { Camera, FastForward, Square as StopIcon } from "lucide-react";
 import type { CutsceneRequest, HudCueEvent } from "@/types/kill";
 
 export interface HudCueInstance {
@@ -13,6 +13,11 @@ interface KillFeedOverlayProps {
   activeCutscene: CutsceneRequest | null;
   hudCues: HudCueInstance[];
   onSkip: () => void;
+  slowMoActive?: boolean;
+  onSlowMoChange?: (active: boolean) => void;
+  onSnapshot?: () => void;
+  reelProgress?: { current: number; total: number } | null;
+  onStopReel?: () => void;
 }
 
 interface FlashState {
@@ -70,6 +75,11 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
   activeCutscene,
   hudCues,
   onSkip,
+  slowMoActive = false,
+  onSlowMoChange,
+  onSnapshot,
+  reelProgress = null,
+  onStopReel,
 }: KillFeedOverlayProps) {
   const [hitmarker, setHitmarker] = useState<HitmarkerState | null>(null);
   const [scopeFlash, setScopeFlash] = useState<ScopeState | null>(null);
@@ -88,6 +98,26 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
 
   const lastProcessedNonceRef = useRef(0);
   const timersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdingRef = useRef(false);
+  const lastTapAtRef = useRef(0);
+  const onSlowMoChangeRef = useRef(onSlowMoChange);
+  onSlowMoChangeRef.current = onSlowMoChange;
+
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
+
+  const endHold = () => {
+    clearHoldTimer();
+    if (holdingRef.current) {
+      holdingRef.current = false;
+      onSlowMoChangeRef.current?.(false);
+    }
+  };
 
   const clearAllTimers = () => {
     const map = timersRef.current;
@@ -109,6 +139,8 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
   // Clear all ephemeral cues & timers cleanly whenever cutscene changes or ends
   useEffect(() => {
     clearAllTimers();
+    endHold();
+    lastTapAtRef.current = 0;
     setHitmarker(null);
     setScopeFlash(null);
     setScreenFlash(null);
@@ -123,6 +155,7 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
   useEffect(() => {
     return () => {
       clearAllTimers();
+      endHold();
     };
   }, []);
 
@@ -248,6 +281,36 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden rounded-[inherit] select-none">
+      {/* Transparent gesture surface: hold for 0.3x slow-mo, double-tap anywhere to skip */}
+      <div
+        className="pointer-events-auto absolute inset-0 z-10"
+        style={{ touchAction: "none" }}
+        onPointerDown={(e) => {
+          if (e.button !== 0 && e.pointerType === "mouse") return;
+          clearHoldTimer();
+          holdTimerRef.current = setTimeout(() => {
+            holdTimerRef.current = null;
+            holdingRef.current = true;
+            onSlowMoChangeRef.current?.(true);
+          }, 180);
+        }}
+        onPointerUp={() => {
+          if (holdingRef.current) {
+            endHold();
+            return;
+          }
+          clearHoldTimer();
+          const now = performance.now();
+          if (now - lastTapAtRef.current < 280) {
+            lastTapAtRef.current = 0;
+            onSkip();
+          } else {
+            lastTapAtRef.current = now;
+          }
+        }}
+        onPointerCancel={endHold}
+        onPointerLeave={endHold}
+      />
       {/* Vignette pulse (GPU opacity only — zero backdrop-filter!) */}
       {vignette && (
         <div
@@ -685,8 +748,74 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
         </div>
       </div>
 
-      {/* Discreet Skip Pill (bottom-right, sits cleanly over bottom letterbox bar) */}
-      <div className="pointer-events-auto absolute bottom-1.5 sm:bottom-3 right-2 sm:right-4">
+      {/* Bottom-left status/gesture pill */}
+      <div className="pointer-events-none absolute bottom-1.5 sm:bottom-3 left-2 sm:left-4 z-20">
+        {slowMoActive ? (
+          <span
+            className="inline-flex items-center px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full text-[9px] sm:text-[10px] font-mono-num font-bold uppercase tracking-wider border"
+            style={{
+              backgroundColor: "rgba(12, 14, 18, 0.92)",
+              borderColor: "var(--main-color)",
+              color: "var(--main-color)",
+            }}
+          >
+            0.3× SLOW-MO
+          </span>
+        ) : reelProgress ? (
+          <span
+            className="inline-flex items-center px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full text-[9px] sm:text-[10px] font-mono-num font-semibold uppercase tracking-wider border"
+            style={{
+              backgroundColor: "rgba(12, 14, 18, 0.9)",
+              borderColor: "rgba(255, 255, 255, 0.2)",
+              color: "#eceef2",
+            }}
+          >
+            HIGHLIGHT {reelProgress.current} / {reelProgress.total}
+          </span>
+        ) : (
+          <span className="text-[9px] sm:text-[10px] font-mono-num text-white/45 tracking-wide">
+            Hold: slow-mo · 2× tap: skip
+          </span>
+        )}
+      </div>
+
+      {/* Discreet Snapshot + Reel Stop + Skip Controls (bottom-right, sits over bottom letterbox bar) */}
+      <div
+        className="pointer-events-auto absolute bottom-1.5 sm:bottom-3 right-2 sm:right-4 z-20 flex items-center gap-1.5"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {onSnapshot && (
+          <button
+            type="button"
+            onClick={onSnapshot}
+            className="pill-btn inline-flex items-center justify-center p-1 sm:p-1.5 border shadow-md hover:opacity-100"
+            style={{
+              backgroundColor: "rgba(12, 14, 18, 0.9)",
+              borderColor: "rgba(255, 255, 255, 0.2)",
+              color: "#eceef2",
+            }}
+            title="Share snapshot"
+            aria-label="Share snapshot"
+          >
+            <Camera className="w-3.5 h-3.5 text-main" />
+          </button>
+        )}
+        {reelProgress && onStopReel && (
+          <button
+            type="button"
+            onClick={onStopReel}
+            className="pill-btn inline-flex items-center gap-1 px-2.5 py-1 sm:px-3 sm:py-1.5 text-[11px] sm:text-xs font-mono-num border shadow-md hover:opacity-100"
+            style={{
+              backgroundColor: "rgba(12, 14, 18, 0.9)",
+              borderColor: "rgba(255, 255, 255, 0.2)",
+              color: "#eceef2",
+            }}
+            title="Stop highlights"
+          >
+            <StopIcon className="w-3 h-3 text-err fill-current" />
+            <span>Stop</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onSkip}
@@ -696,10 +825,10 @@ export const KillFeedOverlay = React.memo(function KillFeedOverlay({
             borderColor: "rgba(255, 255, 255, 0.2)",
             color: "#eceef2",
           }}
-          title="Skip animation"
+          title={reelProgress ? "Next highlight" : "Skip animation"}
         >
           <FastForward className="w-3.5 h-3.5 text-main" />
-          <span>Skip</span>
+          <span>{reelProgress ? "Next" : "Skip"}</span>
         </button>
       </div>
     </div>

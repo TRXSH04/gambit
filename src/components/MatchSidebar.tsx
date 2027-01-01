@@ -12,6 +12,7 @@ import {
   LogOut,
   Pencil,
   RotateCcw,
+  Smile,
 } from "lucide-react";
 import type {
   BotDifficulty,
@@ -22,7 +23,13 @@ import type {
   PieceColor,
   SessionScore,
 } from "@/types/chess";
-import type { PlayerRole, RoomClockState } from "@/types/room";
+import {
+  ROOM_REACTIONS,
+  type PlayerRole,
+  type RoomClockState,
+  type RoomReaction,
+  type RoomReactionId,
+} from "@/types/room";
 import type { SyncTransportStatus } from "@/lib/roomClient";
 import { ChessPiece2D } from "./ChessPiece2D";
 import { LiveClock } from "./LiveClock";
@@ -66,6 +73,8 @@ interface MatchSidebarProps {
   onOfferDraw?: () => void;
   onAcceptDraw?: () => void;
   onDeclineDraw?: () => void;
+  activeReaction?: RoomReaction | null;
+  onSendReaction?: (reaction: RoomReactionId) => void;
   // Bot-specific
   botDifficulty?: BotDifficulty;
   botThinking?: boolean;
@@ -108,6 +117,8 @@ export const MatchSidebar = React.memo(function MatchSidebar({
   onOfferDraw,
   onAcceptDraw,
   onDeclineDraw,
+  activeReaction = null,
+  onSendReaction,
   botDifficulty = "medium",
   botThinking = false,
   playerColorBot = "w",
@@ -120,6 +131,7 @@ export const MatchSidebar = React.memo(function MatchSidebar({
   onRematch,
 }: MatchSidebarProps) {
   const [confirmResign, setConfirmResign] = useState(false);
+  const [reactOpen, setReactOpen] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(bottomPlayer.name);
   const movesEndRef = useRef<HTMLDivElement>(null);
@@ -236,6 +248,20 @@ export const MatchSidebar = React.memo(function MatchSidebar({
 
             {mode === "bot" && position === "top" && botThinking && (
               <Loader2 className="w-3 h-3 text-main animate-spin shrink-0" />
+            )}
+
+            {activeReaction && activeReaction.by === player.color && (
+              <span
+                key={activeReaction.id}
+                className="anim-reaction-pop ml-auto shrink-0 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-mono-num font-bold border shadow-md"
+                style={{
+                  backgroundColor: "var(--sub-alt-color)",
+                  borderColor: "color-mix(in srgb, var(--main-color) 48%, transparent)",
+                }}
+              >
+                {ROOM_REACTIONS.find((r) => r.id === activeReaction.reaction)
+                  ?.display ?? activeReaction.reaction}
+              </span>
             )}
           </div>
 
@@ -482,16 +508,55 @@ export const MatchSidebar = React.memo(function MatchSidebar({
       )}
 
       {/* Action Controls */}
-      <div className="flex flex-wrap items-center gap-2 pt-1">
-        <button
-          type="button"
-          onClick={onFlipBoard}
-          className="pill-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs surface-nested text-sub hover:text-[color:var(--text-color)]"
-          title="Flip Board"
-        >
-          <FlipVertical2 className="w-3.5 h-3.5" />
-          <span>Flip</span>
-        </button>
+      <div className="space-y-2 pt-1">
+        {reactOpen && mode === "play" && !isSpectator && onSendReaction && (
+          <div className="flex items-center justify-between gap-1 p-1 rounded-full surface-nested">
+            {ROOM_REACTIONS.map((rxn) => (
+              <button
+                key={rxn.id}
+                type="button"
+                onClick={() => {
+                  onSendReaction(rxn.id);
+                  setReactOpen(false);
+                }}
+                className="pill-btn flex-1 py-1 text-xs font-mono-num font-semibold hover:bg-white/10"
+                title={rxn.label}
+                aria-label={rxn.label}
+              >
+                {rxn.display}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onFlipBoard}
+            className="pill-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs surface-nested text-sub hover:text-[color:var(--text-color)]"
+            title="Flip Board"
+          >
+            <FlipVertical2 className="w-3.5 h-3.5" />
+            <span>Flip</span>
+          </button>
+
+          {mode === "play" && !isSpectator && onSendReaction && (
+            <button
+              type="button"
+              onClick={() => setReactOpen((prev) => !prev)}
+              className="pill-btn inline-flex items-center justify-center p-2 text-xs surface-nested hover:text-[color:var(--text-color)]"
+              style={{
+                color: reactOpen ? "var(--main-color)" : "var(--sub-color)",
+                borderColor: reactOpen
+                  ? "color-mix(in srgb, var(--main-color) 45%, transparent)"
+                  : undefined,
+              }}
+              title="Send reaction"
+              aria-label="Send reaction"
+            >
+              <Smile className="w-3.5 h-3.5" />
+            </button>
+          )}
 
         {!isSpectator && status.phase === "playing" && mode === "play" && onOfferDraw && (
           <button
@@ -551,6 +616,7 @@ export const MatchSidebar = React.memo(function MatchSidebar({
               </span>
             </button>
           )}
+        </div>
       </div>
     </div>
   );

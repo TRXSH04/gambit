@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { FastForward, Play, Shuffle } from "lucide-react";
+import { Camera, FastForward, Play, Shuffle } from "lucide-react";
 import { PIECE_NAMES, type PieceType } from "@/types/chess";
 import {
   ALL_KILL_IDS,
@@ -16,6 +16,7 @@ interface KillLabPanelProps {
   isPlaying: boolean;
   onTrigger: (attacker: PieceType, victim: PieceType, killId: KillId) => void;
   onSkip: () => void;
+  onSnapshot?: () => void;
 }
 
 const PIECES: PieceType[] = ["p", "r", "n", "b", "q", "k"];
@@ -34,6 +35,7 @@ export const KillLabPanel = React.memo(function KillLabPanel({
   isPlaying,
   onTrigger,
   onSkip,
+  onSnapshot,
 }: KillLabPanelProps) {
   const [attacker, setAttacker] = useState<PieceType>("b");
   const [victim, setVictim] = useState<PieceType>("p");
@@ -118,6 +120,18 @@ export const KillLabPanel = React.memo(function KillLabPanel({
           >
             <Shuffle className="w-4 h-4" />
           </button>
+
+          {onSnapshot && (
+            <button
+              type="button"
+              onClick={onSnapshot}
+              className="pill-btn p-2.5 surface-nested text-sub hover:text-main"
+              title="Share snapshot"
+              aria-label="Share snapshot"
+            >
+              <Camera className="w-4 h-4" />
+            </button>
+          )}
 
           {isPlaying && (
             <button

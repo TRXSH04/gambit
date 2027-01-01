@@ -66,6 +66,7 @@ export class CameraRigController {
   private shakePhase = 0;
   private fovPunch = 0;
   private timeScale = 1.0;
+  private userTimeScale = 1.0;
   private hitStopRemaining = 0;
 
   // Scratch vectors & quaternions (zero per-frame allocations)
@@ -133,6 +134,15 @@ export class CameraRigController {
 
   public get currentTimeScale(): number {
     return this.timeScale;
+  }
+
+  public get currentUserTimeScale(): number {
+    return this.userTimeScale;
+  }
+
+  public setUserTimeScale(scale: number): void {
+    if (!Number.isFinite(scale)) return;
+    this.userTimeScale = THREE.MathUtils.clamp(scale, 0.15, 1.5);
   }
 
   public getLiveLookAt(out: THREE.Vector3): THREE.Vector3 {
@@ -226,6 +236,7 @@ export class CameraRigController {
     this.cutsceneTargetRoll = 0;
     this.liveRoll = 0;
     this.timeScale = 1.0;
+    this.userTimeScale = 1.0;
     this.hitStopRemaining = 0;
 
     this.livePos.copy(camera.position);
@@ -251,6 +262,7 @@ export class CameraRigController {
     this.cutsceneTargetRoll = 0;
     this.fovPunch = 0;
     this.timeScale = 1.0;
+    this.userTimeScale = 1.0;
     this.hitStopRemaining = 0;
 
     // Smoothly glide right back to the user's chosen 2D or 3D view (and unwind any Dutch tilt to 0)
@@ -272,7 +284,7 @@ export class CameraRigController {
       this.hitStopRemaining = Math.max(0, this.hitStopRemaining - dt);
       return { scaledDt: 0, hitStopped: true };
     }
-    return { scaledDt: dt * this.timeScale, hitStopped: false };
+    return { scaledDt: dt * this.timeScale * this.userTimeScale, hitStopped: false };
   }
 
   public update(

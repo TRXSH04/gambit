@@ -43,12 +43,18 @@ import {
   KILL_CATALOG,
   formatKillFeedText,
   type AudioIntensityMode,
+  type CutsceneMood,
   type CutsceneRequest,
   type HudCueEvent,
   type KillId,
   type KillLoadout,
 } from "@/types/kill";
-import type { PlayerRole, RoomState } from "@/types/room";
+import type {
+  PlayerRole,
+  RoomReaction,
+  RoomReactionId,
+  RoomState,
+} from "@/types/room";
 import {
   NEUTRAL_GLASS_THEME,
   applyThemeToDocument,
@@ -61,6 +67,7 @@ import {
   type ThemeDefinition,
 } from "@/themes/themeEngine";
 import { computePremoveTargets } from "@/lib/boardHelpers";
+import { computeKillModifier } from "@/lib/killModifiers";
 import {
   createRoom,
   getOrCreateClientId,
@@ -94,11 +101,13 @@ import {
   loadCameraMode,
   loadKillLoadout,
   loadQualityPreset,
+  loadZenMode,
   pickLocalKillId,
   saveAutoFlipLocal,
   saveCameraMode,
   saveKillLoadout,
   saveQualityPreset,
+  saveZenMode,
   type CameraMode,
   type QualityPreset,
 } from "./uiHelpers";
@@ -293,6 +302,22 @@ function buildLabShowcaseFen(
   return { fen: toFen(), fromSquare: "c3", toSquare: "e5" };
 }
 
+const MOOD_BLEED_COLORS: Record<CutsceneMood, string> = {
+  neutral: "rgba(212, 215, 222, 0.08)",
+  tactical: "rgba(56, 189, 248, 0.34)",
+  inferno: "rgba(255, 71, 20, 0.38)",
+  anime: "rgba(255, 23, 68, 0.4)",
+  void: "rgba(168, 85, 247, 0.4)",
+  nuclear: "rgba(255, 136, 0, 0.42)",
+  royal: "rgba(251, 191, 36, 0.36)",
+  comic: "rgba(250, 204, 21, 0.34)",
+};
+
+interface HighlightClip {
+  fen: string;
+  request: CutsceneRequest;
+}
+
 const NAV_TABS: Array<{
   id: GameMode;
   label: string;
@@ -326,6 +351,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
   const [quality, setQuality] = useState<QualityPreset>("auto");
   const [orientation, setOrientation] = useState<PieceColor>("w");
   const [autoFlipLocal, setAutoFlipLocal] = useState(false);
+  const [zenMode, setZenMode] = useState(false);
   const [loadout, setLoadout] = useState<KillLoadout>(() => ({
     ...DEFAULT_KILL_LOADOUT,
   }));
@@ -358,6 +384,23 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
   const [activeCutscene, setActiveCutscene] = useState<CutsceneRequest | null>(
     null
   );
+  const [cutsceneMood, setCutsceneMood] = useState<CutsceneMood>("neutral");
+  const [userSlowMo, setUserSlowMo] = useState(false);
+  const [highlightReel, setHighlightReel] = useState<{
+    clips: HighlightClip[];
+    index: number;
+  } | null>(null);
+  const highlightReelRef = useRef<{
+    clips: HighlightClip[];
+    index: number;
+  } | null>(null);
+  highlightReelRef.current = highlightReel;
+  const captureCanvasRef = useRef<(() => string | null) | null>(null);
+  const [visibleReaction, setVisibleReaction] = useState<RoomReaction | null>(
+    null
+  );
+  const lastSeenReactionIdRef = useRef<string | null>(null);
+  const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [skipCutsceneNonce, setSkipCutsceneNonce] = useState(0);
   const [hudCues, setHudCues] = useState<HudCueInstance[]>([]);
   const [stageShake, setStageShake] = useState<{
@@ -413,6 +456,8 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
   const [labFen, setLabFen] = useState<string>(INITIAL_FEN);
   const modeRef = useRef<GameMode>(mode);
   modeRef.current = mode;
+  const zenModeRef = useRef(zenMode);
+  zenModeRef.current = zenMode;
   const committedThemeRef = useRef<ThemeDefinition>(NEUTRAL_GLASS_THEME);
   const previewThemeRef = useRef<ThemeDefinition | null>(null);
 
@@ -445,6 +490,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     }
     setQuality(loadQualityPreset());
     setAutoFlipLocal(loadAutoFlipLocal());
+    setZenMode(loadZenMode());
     setLoadout(loadKillLoadout());
     setVolume(soundEngine.getVolume());
     setMuted(soundEngine.isMuted());
@@ -534,6 +580,16 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     });
   }, []);
 
+  const handleToggleZenMode = useCallback(() => {
+    setZenMode((prev) => {
+      const next = !prev;
+      saveZenMode(next);
+      soundEngine.playSfx("ui_tick", 0.5);
+      showToast(next ? "Zen Mode: Pure Chess" : "Capture sequences enabled");
+      return next;
+    });
+  }, [showToast]);
+
   const handleChangeLoadout = useCallback((next: KillLoadout) => {
     setLoadout(next);
     saveKillLoadout(next);
@@ -603,10 +659,12 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     setHudCues((prev) => [...prev.slice(-31), { nonce, cue }]);
   }, []);
 
-  // Clear queued HUD cues and stage shake cleanly whenever cutscene ends or resets
+  // Clear queued HUD cues, slow-mo, mood & stage shake cleanly whenever cutscene ends or resets
   useEffect(() => {
     if (!activeCutscene) {
       setHudCues([]);
+      setUserSlowMo(false);
+      setCutsceneMood("neutral");
       setStageShake(null);
       if (stageShakeTimerRef.current) {
         clearTimeout(stageShakeTimerRef.current);
@@ -619,6 +677,9 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     return () => {
       if (stageShakeTimerRef.current) {
         clearTimeout(stageShakeTimerRef.current);
+      }
+      if (reactionTimerRef.current) {
+        clearTimeout(reactionTimerRef.current);
       }
     };
   }, []);
@@ -639,13 +700,46 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
       );
       setRoom(incoming);
 
+      // Detect newly arrived reaction ping (deduped by id, auto-clears after 3.4s)
+      const incomingReaction = incoming.lastReaction;
+      if (
+        incomingReaction &&
+        incomingReaction.id !== lastSeenReactionIdRef.current &&
+        Date.now() - incomingReaction.at < 8000
+      ) {
+        lastSeenReactionIdRef.current = incomingReaction.id;
+        setVisibleReaction(incomingReaction);
+        if (incomingReaction.by !== resolvedRole) {
+          soundEngine.playSfx("ui_tick", 0.5);
+        }
+        if (reactionTimerRef.current) {
+          clearTimeout(reactionTimerRef.current);
+        }
+        reactionTimerRef.current = setTimeout(() => {
+          reactionTimerRef.current = null;
+          setVisibleReaction((prev) =>
+            prev?.id === incomingReaction.id ? null : prev
+          );
+        }, 3400);
+      }
+
       // Detect newly arrived cutscene (deduped by id; only play when viewing Play mode)
       const incomingCut = incoming.activeCutscene;
       if (modeRef.current === "play") {
         if (incomingCut && !playedCutsceneIdsRef.current.has(incomingCut.id)) {
           playedCutsceneIdsRef.current.add(incomingCut.id);
           optimisticSoundVersionRef.current = null;
-          setActiveCutscene(incomingCut);
+          if (zenModeRef.current) {
+            soundEngine.playSfx("move_wood", 0.9);
+            if (resolvedRole === "w" || resolvedRole === "b") {
+              void submitRoomAction(incoming.code, "cutscene_done", {
+                cutsceneId: incomingCut.id,
+                clientId: getOrCreateClientId(),
+              }).catch(() => {});
+            }
+          } else {
+            setActiveCutscene(incomingCut);
+          }
         } else if (incoming.moves.length > prevOnlineMoveCountRef.current) {
           const alreadyPlayedOptimistic =
             optimisticSoundVersionRef.current !== null &&
@@ -668,7 +762,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
         prevOnlinePhaseRef.current !== "ended"
       ) {
         setPremove(null);
-        if (incomingCut) {
+        if (incomingCut && !zenModeRef.current) {
           pendingResultOpenRef.current = true;
         } else {
           setResultModalOpen(true);
@@ -914,6 +1008,12 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
           : isCapture
           ? (played.captured as PieceType)
           : attackerPiece;
+        const modifierInfo = computeKillModifier(current.moves, {
+          color: played.color as PieceColor,
+          attacker: attackerPiece,
+          captured: played.captured as PieceType | undefined,
+          isCheckmate,
+        });
 
         cutscene = {
           id: `local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -927,6 +1027,9 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
           promotedTo: played.promotion as PieceType | undefined,
           specialType: meta.specialType,
           feedText: formatKillFeedText(attackerPiece, actualVictim, killId),
+          modifier: modifierInfo?.modifier,
+          modifierLabel: modifierInfo?.label,
+          modifierColor: modifierInfo?.color,
         };
       }
 
@@ -987,7 +1090,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
         }
       }
 
-      if (cutscene) {
+      if (cutscene && !zenMode) {
         soundEngine.vibrate(8);
         setActiveCutscene(cutscene);
         if (nextStatus.phase === "ended") {
@@ -1018,13 +1121,29 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
 
       return true;
     },
-    [botGame, localGame, loadout, playerColorBot, autoFlipLocal]
+    [botGame, localGame, loadout, playerColorBot, autoFlipLocal, zenMode]
   );
 
   // ---- Cutscene Completion Handler ----
   const handleCutsceneComplete = useCallback(
     (cutsceneId: string) => {
       playedCutsceneIdsRef.current.add(cutsceneId);
+
+      // Advance active Highlight Reel montage if playing
+      const reel = highlightReelRef.current;
+      if (reel) {
+        const nextIdx = reel.index + 1;
+        if (nextIdx < reel.clips.length) {
+          setHighlightReel({ clips: reel.clips, index: nextIdx });
+          setActiveCutscene(reel.clips[nextIdx].request);
+        } else {
+          setHighlightReel(null);
+          setActiveCutscene(null);
+          setResultModalOpen(true);
+        }
+        return;
+      }
+
       setActiveCutscene((prev) => (prev?.id === cutsceneId ? null : prev));
 
       if (mode === "play" && room && (myRole === "w" || myRole === "b")) {
@@ -1092,6 +1211,9 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
       : null;
 
   const activeFen = useMemo(() => {
+    if (highlightReel && highlightReel.clips[highlightReel.index]) {
+      return highlightReel.clips[highlightReel.index].fen;
+    }
     if (mode === "play") {
       if (activeOptimistic) return activeOptimistic.fen;
       return room?.fen ?? INITIAL_FEN;
@@ -1099,7 +1221,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     if (mode === "bot") return botGame.fen;
     if (mode === "local") return localGame.fen;
     return labFen;
-  }, [mode, activeOptimistic, room?.fen, botGame.fen, localGame.fen, labFen]);
+  }, [highlightReel, mode, activeOptimistic, room?.fen, botGame.fen, localGame.fen, labFen]);
 
   const activeLastMove = useMemo(() => {
     if (mode === "play") {
@@ -1455,6 +1577,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     setSelectedSquare(null);
     setPremove(null);
     setOptimisticMove(null);
+    setHighlightReel(null);
     setResultModalOpen(false);
     setActiveCutscene(null);
     setDrawerOpen(false);
@@ -1640,6 +1763,50 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
       // ignore
     }
   }, [mode, room, applyIncomingRoom]);
+
+  const handleSendReaction = useCallback(
+    async (reaction: RoomReactionId) => {
+      if (mode !== "play" || !room) return;
+      soundEngine.playSfx("ui_tick", 0.45);
+      try {
+        const res = await submitRoomAction(room.code, "react", {
+          reaction,
+          clientId: getOrCreateClientId(),
+        });
+        applyIncomingRoom(res.room);
+      } catch {
+        // ignore transient reaction failure
+      }
+    },
+    [mode, room, applyIncomingRoom]
+  );
+
+  const handleShareSnapshot = useCallback(async () => {
+    const title = activeCutscene
+      ? activeCutscene.feedText
+      : mode === "play" && room
+      ? `Room ${room.code}`
+      : "gambit";
+    const subtitle = activeCutscene?.modifierLabel ?? undefined;
+    const accent = activeCutscene?.modifierColor ?? activeTheme.mainColor;
+    try {
+      const { captureAndShareSnapshot } = await import("@/lib/shareSnapshot");
+      const result = await captureAndShareSnapshot({
+        getCanvasDataUrl: () => captureCanvasRef.current?.() ?? null,
+        title,
+        subtitle,
+        accentColor: accent,
+        bgColor: activeTheme.bgColor,
+      });
+      if (result === "downloaded") {
+        showToast("Snapshot saved");
+      } else if (result === "failed") {
+        showToast("Could not capture snapshot", true);
+      }
+    } catch {
+      showToast("Could not capture snapshot", true);
+    }
+  }, [activeCutscene, mode, room, activeTheme.mainColor, activeTheme.bgColor, showToast]);
 
   const handleRematch = useCallback(async () => {
     if (mode === "play" && room) {
@@ -1928,6 +2095,68 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
     localSession,
   ]);
 
+  // Highlight Reel clips extracted from the finished match
+  const matchHighlights = useMemo<HighlightClip[]>(() => {
+    if (mode === "lab") return [];
+    const clips: HighlightClip[] = [];
+    for (let i = 0; i < matchView.moves.length; i++) {
+      const m = matchView.moves[i];
+      if (!m.killId || !(m.killId in KILL_CATALOG)) continue;
+      const killId = m.killId as KillId;
+      const meta = KILL_CATALOG[killId];
+      const victim: PieceType = m.isCheckmate
+        ? "k"
+        : m.captured ?? m.piece;
+      const victimColor: PieceColor =
+        meta.specialType === "promotion"
+          ? m.color
+          : m.color === "w"
+          ? "b"
+          : "w";
+      const mod = computeKillModifier(matchView.moves.slice(0, i), {
+        color: m.color,
+        attacker: m.piece,
+        captured: m.captured,
+        isCheckmate: m.isCheckmate,
+      });
+      clips.push({
+        fen: m.fenAfter,
+        request: {
+          id: `reel_${m.ply}_${killId}_${Date.now()}`,
+          killId,
+          attacker: m.piece,
+          victim,
+          fromSquare: m.from,
+          toSquare: m.to,
+          attackerColor: m.color,
+          victimColor,
+          promotedTo: m.promotion,
+          specialType: meta.specialType,
+          feedText: formatKillFeedText(m.piece, victim, killId),
+          modifier: mod?.modifier,
+          modifierLabel: mod?.label,
+          modifierColor: mod?.color,
+        },
+      });
+    }
+    return clips;
+  }, [mode, matchView.moves]);
+
+  const handleWatchHighlights = useCallback(() => {
+    if (matchHighlights.length === 0) return;
+    soundEngine.unlock();
+    setResultModalOpen(false);
+    setHighlightReel({ clips: matchHighlights, index: 0 });
+    setActiveCutscene(matchHighlights[0].request);
+  }, [matchHighlights]);
+
+  const handleStopReel = useCallback(() => {
+    setHighlightReel(null);
+    setActiveCutscene(null);
+    setSkipCutsceneNonce((n) => n + 1);
+    setResultModalOpen(true);
+  }, []);
+
   // Subtle bottom-left status caption on the 3D stage
   const boardStatusText = useMemo(() => {
     if (mode === "lab") return "Sequence Lab";
@@ -2001,6 +2230,19 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
           : "min-h-[100dvh] relative overflow-x-hidden pb-[calc(58px+env(safe-area-inset-bottom))] lg:pb-0"
       }
     >
+      {/* Ambient Mood Bleed behind board during capture cutscenes */}
+      <div
+        aria-hidden
+        className={`pointer-events-none fixed inset-0 z-0 transition-opacity duration-300 ${
+          activeCutscene ? "opacity-100" : "opacity-0"
+        }`}
+        style={{
+          background: `radial-gradient(circle at 50% 44%, ${
+            MOOD_BLEED_COLORS[cutsceneMood] ?? MOOD_BLEED_COLORS.neutral
+          } 0%, rgba(0, 0, 0, 0.58) 68%, rgba(0, 0, 0, 0.86) 100%)`,
+        }}
+      />
+
       <div
         className={
           isFullscreen
@@ -2013,9 +2255,9 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
         {/* Top Bar — Slim 48px on Mobile, Spacious mtdb Glass on Desktop (hidden in Fullscreen) */}
         {!isFullscreen && (
           <header
-            className={`flex items-center justify-between gap-2 lg:gap-3 h-12 lg:h-auto ${
+            className={`flex items-center justify-between gap-2 lg:gap-3 h-12 lg:h-auto transition-opacity duration-200 ${
               isActiveMatch ? "px-3 sm:px-0" : ""
-            }`}
+            } ${activeCutscene ? "opacity-15 lg:opacity-100 pointer-events-none lg:pointer-events-auto" : "opacity-100"}`}
           >
             {/* Left: Minimal square badge + lowercase monospace wordmark */}
             <button
@@ -2204,13 +2446,18 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
         >
           {/* Mobile Active Match Top Opponent Bar (lg:hidden, above board) */}
           {!isFullscreen && isActiveMatch && (
-            <div className="lg:hidden px-2.5 sm:px-0 w-full max-w-[min(100vw,calc(100dvh-230px))] mx-auto">
+            <div
+              className={`lg:hidden px-2.5 sm:px-0 w-full max-w-[min(100vw,calc(100dvh-230px))] mx-auto transition-opacity duration-200 ${
+                activeCutscene ? "opacity-15 pointer-events-none" : "opacity-100"
+              }`}
+            >
               <MobilePlayerBar
                 player={matchView.topPlayer}
                 captured={matchView.captured}
                 clocks={activeClocks}
                 clocksPaused={clocksPausedForCutscene}
                 botThinking={mode === "bot" && botThinking}
+                activeReaction={visibleReaction}
               />
             </div>
           )}
@@ -2242,10 +2489,13 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
                   onCancelPremove={handleCancelPremove}
                   activeCutscene={activeCutscene}
                   skipCutsceneNonce={skipCutsceneNonce}
+                  userSlowMo={userSlowMo}
                   onSquareClick={handleSquareClick}
                   onCutsceneComplete={handleCutsceneComplete}
                   onHudCue={handleHudCue}
                   onPlaySfx={handlePlaySfx}
+                  onMoodChange={setCutsceneMood}
+                  captureFnRef={captureCanvasRef}
                 />
               )}
             </div>
@@ -2298,6 +2548,18 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
               activeCutscene={activeCutscene}
               hudCues={hudCues}
               onSkip={handleSkipCutscene}
+              slowMoActive={userSlowMo}
+              onSlowMoChange={setUserSlowMo}
+              onSnapshot={handleShareSnapshot}
+              reelProgress={
+                highlightReel
+                  ? {
+                      current: highlightReel.index + 1,
+                      total: highlightReel.clips.length,
+                    }
+                  : null
+              }
+              onStopReel={highlightReel ? handleStopReel : undefined}
             />
 
             {/* Discreet status pill when idle in 3D mode — crisp translucent surface, ZERO backdrop-filter */}
@@ -2327,12 +2589,17 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
 
           {/* Mobile Active Match Bottom Your Bar + Compact Action Bar (lg:hidden) */}
           {!isFullscreen && isActiveMatch && (
-            <div className="lg:hidden px-2.5 sm:px-0 w-full max-w-[min(100vw,calc(100dvh-230px))] mx-auto space-y-1.5">
+            <div
+              className={`lg:hidden px-2.5 sm:px-0 w-full max-w-[min(100vw,calc(100dvh-230px))] mx-auto space-y-1.5 transition-opacity duration-200 ${
+                activeCutscene ? "opacity-15 pointer-events-none" : "opacity-100"
+              }`}
+            >
               <MobilePlayerBar
                 player={matchView.bottomPlayer}
                 captured={matchView.captured}
                 clocks={activeClocks}
                 clocksPaused={clocksPausedForCutscene}
+                activeReaction={visibleReaction}
               />
               <MobileMatchActionBar
                 mode={mode as Exclude<GameMode, "lab">}
@@ -2349,6 +2616,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
                 onOfferDraw={handleOfferDraw}
                 onAcceptDraw={handleAcceptDraw}
                 onDeclineDraw={handleDeclineDraw}
+                onSendReaction={handleSendReaction}
                 botDifficulty={botDifficulty}
                 autoFlipLocal={autoFlipLocal}
                 onToggleAutoFlipLocal={handleToggleAutoFlipLocal}
@@ -2372,6 +2640,7 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
                   isPlaying={Boolean(activeCutscene)}
                   onTrigger={handleTriggerLab}
                   onSkip={handleSkipCutscene}
+                  onSnapshot={handleShareSnapshot}
                 />
               ) : showOnlineLobby ? (
                 <OnlineLobbyPanel
@@ -2417,6 +2686,8 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
                   onOfferDraw={handleOfferDraw}
                   onAcceptDraw={handleAcceptDraw}
                   onDeclineDraw={handleDeclineDraw}
+                  activeReaction={visibleReaction}
+                  onSendReaction={handleSendReaction}
                   botDifficulty={botDifficulty}
                   botThinking={botThinking}
                   playerColorBot={playerColorBot}
@@ -2470,7 +2741,13 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
 
       {/* Pinned Mobile Bottom Navigation Bar (lg:hidden, hidden in Fullscreen) */}
       {!isFullscreen && (
-        <MobileBottomNav mode={mode} onSelectMode={handleSelectMode} />
+        <MobileBottomNav
+          mode={mode}
+          onSelectMode={handleSelectMode}
+          className={
+            activeCutscene ? "opacity-15 pointer-events-none" : "opacity-100"
+          }
+        />
       )}
 
       {/* Slide-Up Moves & Room Drawer (GPU transform, z-[45], works in Mobile & Fullscreen) */}
@@ -2551,6 +2828,8 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
             onQuickStartBot={handleQuickStartBot}
             onOpenSettings={handleOpenSettings}
             onResetLoadoutRandom={handleResetLoadoutRandom}
+            zenMode={zenMode}
+            onToggleZenMode={handleToggleZenMode}
             hasOnlineRoom={Boolean(room)}
             isMatchActive={
               (mode === "play" && room?.status.phase === "playing") ||
@@ -2588,6 +2867,8 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
             onFlipBoard={handleFlipBoard}
             loadout={loadout}
             onChangeLoadout={handleChangeLoadout}
+            zenMode={zenMode}
+            onToggleZenMode={handleToggleZenMode}
             onClose={handleCloseSettings}
           />
         )}
@@ -2622,6 +2903,9 @@ export function GambitApp({ initialRoomCode }: GambitAppProps) {
               room?.rematchOfferBy !== undefined &&
               room?.rematchOfferBy !== myRole
             }
+            highlightCount={matchHighlights.length}
+            onWatchHighlights={handleWatchHighlights}
+            onShareCard={handleShareSnapshot}
             onRematch={handleRematch}
             onClose={handleCloseResultModal}
           />

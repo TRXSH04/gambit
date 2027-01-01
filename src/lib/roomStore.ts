@@ -21,15 +21,18 @@ import {
   type KillId,
   type SpecialKillType,
 } from "@/types/kill";
-import type {
-  CreateRoomRequest,
-  JoinRoomRequest,
-  PlayerRole,
-  RoomActionRequest,
-  RoomMoveRequest,
-  RoomPlayer,
-  RoomState,
+import {
+  ROOM_REACTIONS,
+  type CreateRoomRequest,
+  type JoinRoomRequest,
+  type PlayerRole,
+  type RoomActionRequest,
+  type RoomMoveRequest,
+  type RoomPlayer,
+  type RoomReactionId,
+  type RoomState,
 } from "@/types/room";
+import { computeKillModifier } from "./killModifiers";
 import { getJson, setJson } from "./storage";
 
 const ROOM_TTL_SECONDS = 60 * 60 * 12; // 12h
@@ -142,6 +145,7 @@ function toPublicRoom(room: StoredRoom, now = Date.now()): RoomState {
     captured: room.captured,
     lastMove: room.lastMove,
     activeCutscene: room.activeCutscene,
+    lastReaction: room.lastReaction ?? null,
     players: {
       w: mapPlayer(room.players.w),
       b: mapPlayer(room.players.b),
@@ -388,6 +392,7 @@ export async function createRoom(input: CreateRoomRequest): Promise<{
     captured: { w: [], b: [], materialDelta: 0 },
     lastMove: null,
     activeCutscene: null,
+    lastReaction: null,
     players: {
       w: color === "w" ? hostPlayer : null,
       b: color === "b" ? hostPlayer : null,
@@ -667,6 +672,13 @@ export async function applyRoomMove(
     const victimColor: PieceColor =
       killPick.specialType === "promotion" ? role : role === "w" ? "b" : "w";
 
+    const modifierInfo = computeKillModifier(room.moves, {
+      color: role,
+      attacker: piece,
+      captured,
+      isCheckmate,
+    });
+
     cutscene = {
       id: generateId("cut"),
       killId: killPick.killId,
@@ -679,6 +691,9 @@ export async function applyRoomMove(
       promotedTo: promotion,
       specialType: killPick.specialType,
       feedText: formatKillFeedText(piece, victimPiece, killPick.killId),
+      modifier: modifierInfo?.modifier,
+      modifierLabel: modifierInfo?.label,
+      modifierColor: modifierInfo?.color,
     };
 
     room.activeCutscene = cutscene;
@@ -826,6 +841,7 @@ export async function applyRoomAction(
       room.captured = { w: [], b: [], materialDelta: 0 };
       room.lastMove = null;
       room.activeCutscene = null;
+      room.lastReaction = null;
       room.drawOfferBy = null;
       room.rematchOfferBy = null;
       room.status = {
@@ -877,6 +893,27 @@ export async function applyRoomAction(
           room.activeCutscene = null;
         }
       }
+      break;
+    }
+
+    case "react": {
+      const validIds = ROOM_REACTIONS.map((r) => r.id) as ReadonlyArray<string>;
+      if (!input.reaction || !validIds.includes(input.reaction)) {
+        throw new RoomError("Invalid reaction", 400);
+      }
+      if (
+        room.lastReaction &&
+        room.lastReaction.by === role &&
+        now - room.lastReaction.at < 1500
+      ) {
+        return toPublicRoom(room, now);
+      }
+      room.lastReaction = {
+        id: generateId("rxn"),
+        by: role,
+        reaction: input.reaction as RoomReactionId,
+        at: now,
+      };
       break;
     }
 
